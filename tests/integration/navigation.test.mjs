@@ -51,6 +51,20 @@ test('Chrome navigation with intercepted destinations', {
     const target = d => new URL('https://wa.me/' + d.phone + '?text=' + encodeURIComponent(d.message)).href;
     const active = target(links[1].destination);
     const general = target(site.defaults.destination);
+
+    // Apply the built policy to top-level pages and their assets. The local
+    // start page is outside the application, and the layout iframe harness
+    // intentionally runs separately from this frame-denying policy.
+    const headers = (await readFile(join(root, 'dist', '_headers'), 'utf8'))
+      .split(/\r?\n/).slice(1).filter(Boolean).map(line => {
+        const colon = line.indexOf(':');
+        return { name: line.slice(0, colon).trim(), value: line.slice(colon + 1).trim() };
+      });
+    assert.equal(headers.length, 6);
+    for (const [path, route] of routes) {
+      if (path !== '/start') route.responseHeaders.push(...headers);
+    }
+
     const attempts = [];
     const scripts = [];
     let mode;
@@ -76,6 +90,10 @@ test('Chrome navigation with intercepted destinations', {
       return routes.get(request.pathname) || response('', 'text/plain', 404);
     });
     const history = () => tab('Page.getNavigationHistory');
+    async function checkReferrer() {
+      const { result } = await tab('Runtime.evaluate', { expression: 'document.referrer' });
+      assert.equal(result.value, '', 'external destination should not receive a referrer');
+    }
     async function visit(route) {
       attempts.length = scripts.length = 0;
       const url = origin + route;
@@ -88,6 +106,7 @@ test('Chrome navigation with intercepted destinations', {
       await visit('/start');
       await click(tab, '#start');
       await waitForPage(tab, active);
+      await checkReferrer();
       const { entries, currentIndex } = await history();
       const prior = entries[currentIndex - 1];
       assert.equal(prior.url, origin + '/start');
@@ -109,6 +128,7 @@ test('Chrome navigation with intercepted destinations', {
         mode = 'manual';
         await click(tab, 'main a.action-primary');
         await waitForPage(tab, active);
+        await checkReferrer();
         assert.deepEqual(attempts, [active]);
       });
     }
@@ -121,10 +141,26 @@ test('Chrome navigation with intercepted destinations', {
           assert.deepEqual(attempts, []);
           await click(tab, 'main a.action-' + action);
           await waitForPage(tab, expected);
+          await checkReferrer();
           assert.deepEqual(attempts, [expected]);
         }
       });
     }
+    await t.test('the response policy allows local styles and logo on all four templates', async () => {
+      await tab('Emulation.setScriptExecutionDisabled', { value: true });
+      try {
+        for (const route of ['/', '/web/', '/contact/', '/missing/']) {
+          await visit(route);
+          const { result } = await tab('Runtime.evaluate', {
+            expression: `document.querySelector('.brand-logo').naturalWidth > 0 &&
+              getComputedStyle(document.querySelector('.action-primary')).display === 'flex'`,
+          });
+          assert.equal(result.value, true, route);
+        }
+      } finally {
+        await tab('Emulation.setScriptExecutionDisabled', { value: false });
+      }
+    });
     await t.test('no undeclared resource loads, favicon requests counted separately', () => {
       assert.deepEqual([...unexpected], []);
       for (const [path, size] of icons) {

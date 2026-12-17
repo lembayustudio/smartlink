@@ -123,7 +123,7 @@ test('invalid config, bad image, incomplete document and missing input preserve 
     [join(root, 'src/assets/images/og/og-default-final.jpg'), 'invalid', /invalid or mismatched/],
     [join(root, 'src/templates/document.html'), '{{unknown}}', /Missing template value/],
     [join(root, 'src/templates/partials/head.html'), '', /Incomplete document/],
-    [join(root, 'src/_headers'), '', /Missing noindex/],
+    [join(root, 'src/_headers'), '', /Expected global/],
   ]) {
     const saved = await readFile(path);
     await writeFile(path, invalid);
@@ -528,7 +528,7 @@ test('unbudgeted loads and executable recovery markup cannot replace dist', asyn
     ['templates/404.html', '<svg onload="foo()"></svg>', /page resource/],
     ['templates/home.html', '<script>foo()</script>', /redirect markup/],
     ['templates/link.html', '<script src="/extra.js"></script>', /redirect markup/],
-    ['_headers', '/*\n  Link: </extra.css>; rel=preload\n', /Unexpected resource or redirect header/],
+    ['_headers', '/*\n  Link: </extra.css>; rel=preload\n', /Unexpected or duplicate header: Link/],
     ['assets/css/main.css', '@import "extra.css";', /CSS resource/],
     ['assets/css/main.css', 'body { background: url(extra.png) }', /CSS resource/],
   ]) {
@@ -599,6 +599,30 @@ test('noindex must be effective in the head and the global header block', async 
   }
   await writeFile(head, original);
   await writeFile(join(root, 'src/_headers'), '/*\n  X-Content-Type-Options: nosniff\n/web/\n  X-Robots-Tag: noindex\n');
-  run(/Missing noindex header/);
+  run(/Unexpected rule or malformed field/);
   assert.deepEqual(await snapshot(), previous);
+});
+
+test('only the approved global header policy can replace the previous build', async t => {
+  const { root, dist, run, snapshot } = await project(t);
+  const path = join(root, 'src/_headers');
+  const source = await readFile(path, 'utf8');
+  run();
+  const previous = await snapshot();
+  assert.equal(await readFile(join(dist, '_headers'), 'utf8'), source);
+
+  for (const [invalid, error] of [
+    [source.replace('/*', '/contact/*'), /Expected global/],
+    [source.replace("frame-ancestors 'none'", "frame-ancestors 'self'"), /Incorrect header value: Content-Security-Policy/],
+    [source.replace('no-referrer', 'origin'), /Incorrect header value: Referrer-Policy/],
+    [source.replace('  X-Frame-Options: DENY', ''), /Missing headers: X-Frame-Options/],
+    [source + '\n  X-Frame-Options: DENY', /duplicate header: X-Frame-Options/],
+    [source + '\n/web/\n  ! X-Frame-Options', /Unexpected rule/],
+    [source + '\n  Refresh: 0', /Unexpected or duplicate header: Refresh/],
+  ]) {
+    assert.notEqual(invalid, source);
+    await writeFile(path, invalid);
+    run(error);
+    assert.deepEqual(await snapshot(), previous);
+  }
 });
