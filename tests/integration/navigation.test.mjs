@@ -68,9 +68,18 @@ test('Chrome navigation with intercepted destinations', {
     });
     const history = () => tab('Page.getNavigationHistory');
     async function at(url) {
-      await until('navigation to ' + new URL(url).pathname, async () => {
-        const { entries, currentIndex } = await history();
-        return entries[currentIndex].url === url;
+      // A cross-origin commit briefly detaches the old renderer. Wait for the
+      // new document before reading browser history or dispatching input.
+      await until('loaded ' + new URL(url).pathname, async () => {
+        try {
+          const { result } = await tab('Runtime.evaluate', {
+            expression: 'document.readyState === "complete" && location.href === ' + JSON.stringify(url),
+          });
+          return result.value === true;
+        } catch (error) {
+          if (/context was destroyed|Cannot find context|Not attached to an active page/i.test(error.message)) return false;
+          throw error;
+        }
       });
     }
     async function visit(route) {
@@ -79,10 +88,6 @@ test('Chrome navigation with intercepted destinations', {
       const navigation = await tab('Page.navigate', { url });
       assert.equal(navigation.errorText, undefined);
       await at(url);
-      await until('page load', async () => {
-        const { result } = await tab('Runtime.evaluate', { expression: 'document.readyState === "complete" && location.href === ' + JSON.stringify(url) });
-        return result.value === true;
-      });
     }
 
     await t.test('one automatic replacement ignores URL input and Back returns to the source', async () => {

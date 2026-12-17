@@ -35,7 +35,13 @@ export async function openTab(t, executable, profile, respond) {
       const message = JSON.parse(raw);
       if (message.method === 'Fetch.requestPaused') {
         const { requestId, request } = message.params;
-        send('Fetch.fulfillRequest', { requestId, ...respond(request.url) }, message.sessionId).catch(fail);
+        send('Fetch.fulfillRequest', { requestId, ...respond(request.url) }, message.sessionId)
+          .catch(error => {
+            // Chrome may cancel a subresource when the next navigation commits.
+            if (message.params.resourceType === 'Document' || !error.message.includes('Invalid InterceptionId')) {
+              fail(error);
+            }
+          });
       }
       const item = pending.get(message.id);
       if (!item) continue;
