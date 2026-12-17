@@ -24,7 +24,7 @@ export async function openTab(t, executable, profile, respond) {
   function send(method, params = {}, sessionId) {
     if (failure) return Promise.reject(failure);
     return new Promise((resolve, reject) => {
-      pending.set(++id, { resolve, reject });
+      pending.set(++id, { resolve, reject, method });
       child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
     });
   }
@@ -40,7 +40,7 @@ export async function openTab(t, executable, profile, respond) {
       const item = pending.get(message.id);
       if (!item) continue;
       pending.delete(message.id);
-      if (message.error) item.reject(new Error(message.error.message));
+      if (message.error) item.reject(new Error(item.method + ': ' + message.error.message));
       else item.resolve(message.result);
     }
   });
@@ -54,6 +54,10 @@ export async function openTab(t, executable, profile, respond) {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   const tab = (method, params) => send(method, params, sessionId);
+  await send('Target.activateTarget', { targetId });
+  await tab('Page.enable');
+  await tab('Runtime.enable');
+  await tab('DOM.enable');
   await tab('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
   await tab('Network.enable');
   await tab('Network.setCacheDisabled', { cacheDisabled: true });

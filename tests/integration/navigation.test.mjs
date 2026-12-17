@@ -76,11 +76,12 @@ test('Chrome navigation with intercepted destinations', {
     async function visit(route) {
       attempts.length = scripts.length = 0;
       const url = origin + route;
-      await tab('Page.navigate', { url });
+      const navigation = await tab('Page.navigate', { url });
+      assert.equal(navigation.errorText, undefined);
       await at(url);
       await until('page load', async () => {
-        const { result } = await tab('Runtime.evaluate', { expression: 'document.readyState' });
-        return result.value === 'complete';
+        const { result } = await tab('Runtime.evaluate', { expression: 'document.readyState === "complete" && location.href === ' + JSON.stringify(url) });
+        return result.value === true;
       });
     }
 
@@ -101,7 +102,7 @@ test('Chrome navigation with intercepted destinations', {
       await t.test('manual CTA works with redirect ' + scenario, async () => {
         mode = scenario;
         await tab('Emulation.setScriptExecutionDisabled', { value: mode === 'disabled' });
-        await visit(path);
+        await visit(path.replace('injected', scenario));
         if (mode === 'blocked') await until('blocked attempt', () => attempts.length);
         assert.deepEqual(attempts, mode === 'blocked' ? [active] : []);
         if (mode !== 'disabled') assert.equal(scripts.length, 1);
