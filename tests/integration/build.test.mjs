@@ -105,3 +105,51 @@ test('invalid config, bad image, incomplete document and missing input preserve 
   run(/ENOENT/);
   assert.deepEqual(await snapshot(), original);
 });
+
+test('each page has one heading, native same-tab actions in order and no footer', async t => {
+  const { dist, run, links } = await project(t);
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  raw[2].status = 'inactive';
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  for (const [file, heading, primary, status] of [
+    ['index.html', 'Welcome to Lembayu Studio.', 'Visit our website', false],
+    ['contact/index.html', "Let's get in touch.", 'Open WhatsApp', false],
+    ['web/index.html', "Let's get in touch.", 'Open WhatsApp', false],
+    ['ecommerce/index.html', 'This link is unavailable.', 'Visit our website', true],
+    ['404.html', 'Link not found.', 'Visit our website', true],
+  ]) {
+    const html = await readFile(join(dist, file), 'utf8');
+    assert.equal(html.match(/<main>/g)?.length, 1);
+    assert.equal(html.match(/<h1>/g)?.length, 1);
+    assert.ok(html.includes('<h1>' + heading + '</h1>'));
+    assert.equal(html.includes('class="status-indicator" aria-hidden="true"'), status);
+    assert.match(html, /<header>[\s\S]+<main>[\s\S]+<h1>[\s\S]+<p>[\s\S]+class="action-group"/);
+    assert.doesNotMatch(html, /<footer|<script| target=| autofocus| tabindex=/);
+    const actions = [...html.matchAll(/<a class="action-(\w+)" href="([^"]+)">([^<]+)<\/a>/g)];
+    assert.deepEqual(actions.map(m => m[1]), ['primary', 'secondary']);
+    assert.equal(actions[0][3], primary);
+    assert.notEqual(actions[0][3], actions[1][3]);
+    for (const [, , url, label] of actions) {
+      assert.equal(new URL(url).origin, label === 'Open WhatsApp' ? 'https://wa.me' : 'https://lembayu.com');
+    }
+  }
+});
+
+test('recovery uses independent general enquiry even with contact disabled', async t => {
+  const { dist, links, root, run } = await project(t);
+  const site = JSON.parse(await readFile(join(root, 'config/site.json'), 'utf8'));
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  raw[0].status = 'inactive';
+  raw[0].destination = { message: 'Disabled campaign' };
+  raw[1].destination = { phone: '60123456789', message: "A & B? #1 + 50% 👋\nLet's talk" };
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  for (const file of ['index.html', 'contact/index.html', '404.html', 'web/index.html']) {
+    const html = await readFile(join(dist, file), 'utf8');
+    const expected = file === 'web/index.html' ? raw[1].destination : site.defaults.destination;
+    const url = new URL(html.match(/href="(https:\/\/wa\.me\/[^"]+)"/)[1].replaceAll('&#39;', "'"));
+    assert.equal(url.pathname, '/' + expected.phone);
+    assert.deepEqual([...url.searchParams], [['text', expected.message]]);
+  }
+});

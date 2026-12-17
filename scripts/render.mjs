@@ -18,11 +18,23 @@ export function render(source, values) {
   return html;
 }
 
-export async function loadDocument() {
+// Template paths are fixed at build time, never selected by public input.
+export async function loadDocuments() {
   const directory = new URL('../src/templates/', import.meta.url);
-  const [document, head] = await Promise.all([
-    readFile(new URL('document.html', directory), 'utf8'),
-    readFile(new URL('partials/head.html', directory), 'utf8'),
-  ]);
-  return document.replace('{{>head}}', () => head.trimEnd());
+  const read = async name => (await readFile(new URL(name + '.html', directory), 'utf8')).trimEnd();
+  const shell = await read('document');
+  const partials = {
+    head: await read('partials/head'),
+    brand: await read('partials/brand'),
+    contactActions: await read('partials/contact-actions'),
+    websiteActions: await read('partials/website-actions'),
+  };
+  const documents = new Map();
+  for (const type of ['home', 'link', 'inactive', '404']) {
+    const body = await read(type);
+    const source = shell.replace('{{>body}}', () => body)
+      .replace(/{{>(\w+)}}/g, (token, name) => Object.hasOwn(partials, name) ? partials[name] : token);
+    documents.set(type, source + '\n');
+  }
+  return documents;
 }

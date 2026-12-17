@@ -12,5 +12,5 @@ Keep source files outside it. Concurrent builds stop if `.smartlink-build/` exis
 After an interrupted build, confirm no build is running and inspect that directory
 before cleanup. If `dist/` is missing, restore `.smartlink-build/previous/` first.
 
-The shared HTML shell is for build verification. Page templates, navigation,
+The four HTML templates include native links. Styling, brand assets,
 social metadata and redirection are pending. Do not deploy this output.

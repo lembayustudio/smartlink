@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadValidatedConfig } from './validate.mjs';
-import { loadDocument, render } from './render.mjs';
+import { loadDocuments, render } from './render.mjs';
 import { writeOutput } from './output.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -13,19 +13,20 @@ function pages(config) {
     {
       file: 'index.html',
       title: config.name,
-      heading: 'Welcome to Lembayu Studio.',
+      template: 'home',
       description: 'Explore our work or get in touch with us.',
     },
     ...config.links.map(link => ({
       file: join(link.slug, 'index.html'),
       title: link.page.title,
-      heading: link.status === 'active' ? "Let's get in touch." : 'This link is unavailable.',
+      template: link.status === 'active' ? 'link' : 'inactive',
+      destination: link.destination,
       description: link.page.description,
     })),
     {
       file: '404.html',
       title: 'Link Not Found — Lembayu Studio',
-      heading: 'Link not found.',
+      template: '404',
       description: "The link you're looking for doesn't exist. You can still visit our website or contact us on WhatsApp.",
     },
   ];
@@ -52,11 +53,19 @@ export async function build() {
   if (!/^\s*X-Robots-Tag:\s*noindex\s*$/im.test(headers)) throw new Error('Missing noindex header');
   add('_headers', headers);
 
-  const document = await loadDocument();
-  for (const { file, ...page } of pages(config)) {
-    const html = render(document, { language: config.language, ...page });
+  const documents = await loadDocuments();
+  for (const { file, template, destination = config.generalEnquiry, ...page } of pages(config)) {
+    const html = render(documents.get(template), {
+      ...page,
+      language: config.language,
+      name: config.name,
+      websiteUrl: config.websiteUrl,
+      whatsappUrl: `https://wa.me/${destination.phone}?text=${encodeURIComponent(destination.message)}`,
+    });
     if (!html.startsWith('<!doctype html>') || !html.includes('<meta name="robots" content="noindex">')
-        || !html.includes('<title>') || !html.includes('<h1>') || !html.trimEnd().endsWith('</html>')) {
+        || !html.includes('<title>') || !html.includes('<header>')
+        || !html.includes('<main>') || !html.includes('<h1>')
+        || !html.includes('class="action-primary"') || !html.includes('class="action-secondary"') || !html.trimEnd().endsWith('</html>')) {
       throw new Error('Incomplete document: ' + file);
     }
     add(file, html);

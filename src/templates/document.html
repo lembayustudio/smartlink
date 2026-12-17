@@ -4,9 +4,11 @@
 {{>head}}
 </head>
 <body>
-  <main>
-    <h1>{{heading}}</h1>
-    <p>{{description}}</p>
-  </main>
+  <div class="page-shell">
+    {{>brand}}
+    <main>
+      {{>body}}
+    </main>
+  </div>
 </body>
 </html>
