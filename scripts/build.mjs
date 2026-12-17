@@ -6,6 +6,7 @@ import { loadValidatedConfig } from './validate.mjs';
 import { mapOgAssets } from './images.mjs';
 import { loadDocuments, render, verifyMetadata } from './render.mjs';
 import { writeOutput } from './output.mjs';
+import { checkOutput } from './budget.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -83,6 +84,15 @@ export async function build() {
   add(join('assets', 'css', cssName), css);
   const stylesheetUrl = '/assets/css/' + cssName;
 
+  let redirectUrl;
+  if (config.links.some(link => link.status === 'active')) {
+    const script = await readSource(join(root, 'src/assets/js/redirect.js'));
+    if (!script.toString().trim() || script.length > 2_000) throw new Error('Invalid redirect script size');
+    const name = 'redirect.' + createHash('sha256').update(script).digest('hex') + '.js';
+    add(join('assets', 'js', name), script);
+    redirectUrl = '/assets/js/' + name;
+  }
+
   const headers = await readSource(join(root, 'src', '_headers'), 'utf8');
   if (!/^\s*X-Robots-Tag:\s*noindex\s*$/im.test(headers)) throw new Error('Missing noindex header');
   add('_headers', headers);
@@ -91,13 +101,15 @@ export async function build() {
   for (const { path, template, destination = config.generalEnquiry, ...page } of resolvePages(config, assets)) {
     // Keep public paths slash-based even when building on Windows.
     const file = path ? join(path.slice(1), 'index.html') : '404.html';
+    const whatsappUrl = `https://wa.me/${destination.phone}?text=${encodeURIComponent(destination.message)}`;
     const html = render(documents.get(template), {
       ...page,
       stylesheetUrl,
       language: config.language,
       name: config.name,
       websiteUrl: config.websiteUrl,
-      whatsappUrl: `https://wa.me/${destination.phone}?text=${encodeURIComponent(destination.message)}`,
+      whatsappUrl,
+      redirectUrl: template === 'link' ? redirectUrl : undefined,
     });
     if (!html.startsWith('<!doctype html>') || !html.includes('<meta name="robots" content="noindex">')
         || !html.includes(`<link rel="stylesheet" href="${stylesheetUrl}">`)
@@ -109,9 +121,17 @@ export async function build() {
     // Measure after URL encoding and HTML escaping, before replacing dist.
     if (Buffer.byteLength(html) > 10_000) throw new Error(file + ' exceeds 10000 HTML bytes');
     verifyMetadata(html, page, file);
+    const active = template === 'link';
+    const scripts = html.match(/<script\b/gi) || [];
+    if (scripts.length !== (active ? 1 : 0) || (active && (
+      !html.includes(`<script defer src="${redirectUrl}"></script>`) ||
+      !html.includes(render('<a class="action-primary" href="{{whatsappUrl}}">', { whatsappUrl }))
+    ))) throw new Error('Invalid redirect markup: ' + file);
     add(file, html);
   }
+  const report = checkOutput(files, { links: config.links, assets, stylesheetUrl, redirectUrl });
   await writeOutput(root, files);
+  if (import.meta.main) console.log(report.join('\n'));
   return files.size;
 }
 
