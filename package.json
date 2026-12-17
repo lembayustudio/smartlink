@@ -9,6 +9,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "validate": "node scripts/validate.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "verify": "npm run validate && npm test && npm run build"
   }
 }

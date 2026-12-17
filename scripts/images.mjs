@@ -77,7 +77,7 @@ function jpeg(bytes) {
 }
 
 // The schema admits basenames only. Refuse links in both file and directory paths.
-export async function checkImages(images, errors, directory = defaultDir) {
+export async function checkImages(images, errors, directory = defaultDir, imageFiles) {
   const warnings = [];
   for (const [name, field] of images) {
     try {
@@ -93,6 +93,8 @@ export async function checkImages(images, errors, directory = defaultDir) {
       if (!(/\.png$/i.test(name) ? png(bytes) : jpeg(bytes))) {
         throw new Error('invalid or mismatched JPEG/PNG');
       }
+      // Pass the exact inspected bytes to the build, without reopening the path.
+      imageFiles?.set(name, bytes);
       if (stat.size > targetBytes) warnings.push(`${field}: above 300 KB target`);
     } catch (error) {
       errors.push(`${field}: ${error.code || error.message} (${name})`);

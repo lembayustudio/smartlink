@@ -104,21 +104,28 @@ export function validateResolved(config) {
 
 // Reject dormant overrides too: changing a link's status must never make an
 // unchecked destination or image eligible for publication.
-export async function validateConfig(raw, imageDir) {
+export async function validateConfig(raw, imageDir, imageFiles) {
   const errors = [];
   const images = new Map();
   schema(false, images)(raw, 'config', errors);
-  const warnings = await checkImages(images, errors, imageDir);
+  const warnings = await checkImages(images, errors, imageDir, imageFiles);
   if (errors.length) return { errors, warnings };
   const config = resolveConfig(raw);
   errors.push(...validateResolved(config));
   return errors.length ? { errors, warnings } : { config, errors, warnings };
 }
 
-export async function loadValidatedConfig(directory, imageDir) {
-  const result = await validateConfig(await loadConfig(directory), imageDir);
+export async function loadValidatedConfig(directory, imageDir, imageFiles) {
+  const raw = await loadConfig(directory);
+  const result = await validateConfig(raw, imageDir, imageFiles);
   for (const warning of result.warnings) console.warn(warning);
   if (result.errors.length) throw new Error(result.errors.join('\n'));
+  if (imageFiles) {
+    // Validate dormant overrides but only package shared and effective artwork.
+    const used = new Set([raw.site.defaults.og.image, raw.site.inactive.og.image]);
+    for (const link of result.config.links) used.add(link.og.image);
+    for (const name of imageFiles.keys()) if (!used.has(name)) imageFiles.delete(name);
+  }
   return result.config;
 }
 
