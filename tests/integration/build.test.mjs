@@ -46,6 +46,17 @@ test('build is byte-stable, excludes private inputs and versions approved images
   const stylesheet = 'assets/css/main.' + cssHash + '.css';
   assert.equal(first[stylesheet], cssHash);
   expected.push(stylesheet);
+  const approvedAssets = {
+    "assets/images/lembayu-logo.svg": "05432d5fbe1550438ee90e2d3bd8a49b25c5e47180d3b987ba292bcf0505451b",
+    "licenses/LUCIDE-LICENSE.txt": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+    "favicon.ico": "a9fb181cfb22488c93265105908445724a46ac0b6f7e3f30d2c76cd0221d98fb",
+    "favicon.svg": "965ce1966bd8e08cb03a8f902537ca5132f30bc8d75a7d68d20e186197679db9",
+    "apple-touch-icon.png": "f1fc59d948d28c372476bf5e177fc981118c8670d24b65b3bab5e312057d7f3f"
+  };
+  for (const [file, hash] of Object.entries(approvedAssets)) {
+    assert.equal(first[file], hash);
+    expected.push(file);
+  }
   for (const variant of ['default', 'inactive']) {
     const base = 'og-' + variant + '-final';
     const hash = sha256(await readFile(join(root, 'src/assets/images/og', base + '.jpg')));
@@ -133,7 +144,15 @@ test('each page has one heading, native same-tab actions in order and no footer'
     assert.equal(html.includes('class="status-indicator" aria-hidden="true"'), status);
     assert.match(html, /<header>[\s\S]+<main>[\s\S]+<h1>[\s\S]+<p>[\s\S]+class="action-group"/);
     assert.doesNotMatch(html, /<footer|<script| target=| autofocus| tabindex=/);
-    const actions = [...html.matchAll(/<a class="action-(\w+)" href="([^"]+)">([^<]+)<\/a>/g)];
+    assert.match(html, /class="brand-logo" src="\/assets\/images\/lembayu-logo.svg" width="1750" height="650" alt="Lembayu Studio"/);
+    for (const icon of ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png']) {
+      assert.ok(html.includes('href="/' + icon + '"'));
+    }
+    const icons = html.match(/<svg aria-hidden="true" focusable="false"/g);
+    assert.equal(icons.length, file === 'ecommerce/index.html' ? 2 : 1);
+    assert.match(html, /class="action-primary" href="[^"]+"><svg/);
+    assert.doesNotMatch(html, /class="action-secondary" href="[^"]+"><svg/);
+    const actions = [...html.matchAll(/<a class="action-(\w+)" href="([^"]+)">(?:<svg[^>]*>[\s\S]*?<\/svg>)?([^<]+)<\/a>/g)];
     assert.deepEqual(actions.map(m => m[1]), ['primary', 'secondary']);
     assert.equal(actions[0][3], primary);
     assert.notEqual(actions[0][3], actions[1][3]);

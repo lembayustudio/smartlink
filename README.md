@@ -12,5 +12,5 @@ Keep source files outside it. Concurrent builds stop if `.smartlink-build/` exis
 After an interrupted build, confirm no build is running and inspect that directory
 before cleanup. If `dist/` is missing, restore `.smartlink-build/previous/` first.
 
-The four HTML templates include native links. Brand assets,
+The four HTML templates include native links. Approved production assets are integrated. Full
 social metadata and redirection are pending. Do not deploy this output.

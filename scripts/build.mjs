@@ -49,6 +49,13 @@ export async function build() {
     const dot = name.lastIndexOf('.');
     add(join('assets', 'og', name.slice(0, dot) + '.' + hash + name.slice(dot)), bytes);
   }
+  for (const name of ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'lembayu-logo.svg']) {
+    const target = name === 'lembayu-logo.svg' ? join('assets', 'images', name) : name;
+    add(target, await readFile(join(root, 'src/assets/images', name)));
+  }
+  const notice = join('licenses', 'LUCIDE-LICENSE.txt');
+  add(notice, await readFile(join(root, 'src', notice)));
+
   const css = await readFile(join(root, 'src/assets/css/main.css'));
   if (!css.toString().trim() || css.length > 10_000) throw new Error('Invalid CSS size (1–10000 bytes)');
   const cssName = 'main.' + createHash('sha256').update(css).digest('hex') + '.css';
