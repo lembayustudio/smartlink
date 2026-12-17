@@ -149,6 +149,8 @@ body {
   justify-content: center;
   max-inline-size: 100%;
   line-height: var(--line-height-action);
+  /* Leave room for the focus ring when tabbing in short viewports. */
+  scroll-margin-block: 40px;
 }
 
 .action-primary {
