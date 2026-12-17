@@ -2,7 +2,7 @@ import { readSource } from './source.mjs';
 
 const entities = {
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  '{': '&#123;', '}': '&#125;',
+  '{': '&#123;', '}': '&#125;', '\r': '&#13;',
 };
 
 // Values are text or quoted attributes only. Partials are trusted local source,
@@ -12,7 +12,7 @@ export function render(source, values) {
     if (!Object.hasOwn(values, key) || typeof values[key] !== 'string') {
       throw new Error('Missing template value: ' + key);
     }
-    return values[key].replace(/[&<>"'{}]/g, character => entities[character]);
+    return values[key].replace(/[&<>"'{}\r]/g, character => entities[character]);
   });
   if (html.includes('{{') || html.includes('}}')) throw new Error('Unresolved template token');
   return html;
@@ -41,10 +41,29 @@ export async function loadDocuments() {
   return documents;
 }
 
+// The redirect reads the first primary action. Require exactly the same two
+// ordered native links for both automatic navigation and manual recovery.
+export function verifyActions(markup, file, { active, whatsappUrl, websiteUrl, redirectUrl }) {
+  const primary = active ? whatsappUrl : websiteUrl;
+  const secondary = active ? websiteUrl : whatsappUrl;
+  const links = [...markup.matchAll(/<a\b[^>]*>/gi)];
+  if (links.length !== 2 || links[0].index < markup.indexOf('<main>') ||
+      links[1].index > markup.indexOf('</main>') ||
+      links[0][0] !== render('<a class="action-primary" href="{{primary}}">', { primary }) ||
+      links[1][0] !== render('<a class="action-secondary" href="{{secondary}}">', { secondary })) {
+    throw new Error('Invalid native actions: ' + file);
+  }
+  const scripts = markup.match(/<script\b/gi) || [];
+  if (scripts.length !== Number(active) ||
+      (active && !markup.includes(`<script defer src="${redirectUrl}"></script>`))) {
+    throw new Error('Invalid redirect markup: ' + file);
+  }
+}
+
 // Check the fixed template contract after interpolation, before dist is replaced.
 // A valid config alone cannot catch a missing partial or a miswired placeholder.
-export function verifyMetadata(html, page, file) {
-  const expected = new Set();
+export function verifyMetadata(document, page, file) {
+  const expected = new Set(['<meta name="robots" content="noindex">']);
   if (page.canonicalUrl !== null) {
     expected.add(render('<link rel="canonical" href="{{canonicalUrl}}">', page));
     const fields = {
@@ -58,13 +77,12 @@ export function verifyMetadata(html, page, file) {
     }
   }
 
-  const document = html.replace(/<!--[\s\S]*?-->/g, '');
   const start = document.indexOf('<head>');
   const end = document.indexOf('</head>');
   for (const { 0: tag, index } of document.matchAll(/<(?:link|meta)\b[^>]*>/gi)) {
     // Ignore attribute-like text inside the escaped copy.
     const attributes = tag.replace(/\scontent="[^"]*"/i, '');
-    if (!/\s(?:property|name)\s*=\s*["']?og:|\srel\s*=\s*["']?canonical\b/i.test(attributes)) continue;
+    if (!/\s(?:property|name)\s*=\s*["']?(?:og:|robots\b)|\srel\s*=\s*["']?canonical\b/i.test(attributes)) continue;
     if (start < 0 || index <= start || index >= end || !expected.has(tag)) {
       throw new Error('Invalid metadata (unexpected, misplaced or duplicate tag): ' + file);
     }

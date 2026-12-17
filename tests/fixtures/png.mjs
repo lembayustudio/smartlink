@@ -1,6 +1,6 @@
 import { crc32, deflateSync } from 'node:zlib';
 
-function chunk(type, data) {
+export function chunk(type, data) {
   const buffer = Buffer.alloc(data.length + 12);
   buffer.writeUInt32BE(data.length);
   buffer.write(type, 4);

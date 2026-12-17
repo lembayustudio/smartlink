@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { extname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { openTab, response, until, waitForPage } from '../fixtures/chrome.mjs';
 import { fixtureConfig } from '../fixtures/config.mjs';
@@ -29,7 +29,7 @@ async function expectedPreview(root, site, path, og) {
     'og:image:type': png ? 'image/png' : 'image/jpeg', 'og:image:alt': og.imageAlt,
     'og:image:width': '1200', 'og:image:height': '630',
   };
-  return { source, canonical, fields };
+  return { canonical, fields };
 }
 
 async function inspect(tab) {
@@ -70,13 +70,38 @@ test('OG-QA09: static previews and intercepted Chrome navigation agree across bu
       return routes.get(request.pathname) || response('', 'text/plain', 404);
     });
 
+    // Include dormant overrides: their bytes are deliberately absent from dist.
+    async function decodeArtwork(name) {
+      const source = await readFile(join(root, 'src/assets/images/og', name));
+      const digest = hash(source);
+      if (decoded.has(digest)) return;
+      const mime = /\.png$/i.test(name) ? 'image/png' : 'image/jpeg';
+      const { result, exceptionDetails } = await tab('Runtime.evaluate', {
+        expression: `(async () => {
+          const image = new Image();
+          image.src = 'data:${mime};base64,${source.toString('base64')}';
+          await image.decode();
+          return [image.naturalWidth, image.naturalHeight];
+        })()`,
+        awaitPromise: true, returnByValue: true,
+      });
+      assert.ok(!exceptionDetails, 'Chrome failed to decode ' + name);
+      assert.deepEqual(result.value, [1200, 630], name);
+      decoded.add(digest);
+    }
+
     async function verifyBuild() {
       const links = JSON.parse(await readFile(linksFile, 'utf8'));
       await promisify(execFile)(process.execPath, [join(root, 'scripts/build.mjs')]);
+      const artwork = new Set([site.defaults.og.image, site.inactive.og.image]);
+      for (const link of links) if (link.og?.image) artwork.add(link.og.image);
+      for (const name of artwork) await decodeArtwork(name);
       const dist = join(root, 'dist');
       routes.clear();
-      for (const file of await readdir(dist, { recursive: true })) {
-        const type = { js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', html: 'text/html' }[file.split('.').pop()];
+      for (const entry of await readdir(dist, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile()) continue;
+        const file = relative(dist, join(entry.parentPath, entry.name));
+        const type = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.html': 'text/html' }[extname(file)];
         if (!type) continue;
         const path = '/' + file.split(sep).join('/').replace(/index\.html$/, '');
         routes.set(path, response(await readFile(join(dist, file)), type, path === '/404.html' ? 404 : 200));
@@ -104,23 +129,10 @@ test('OG-QA09: static previews and intercepted Chrome navigation agree across bu
           assert.deepEqual(page.tags, []);
         } else {
           const og = link?.status === 'inactive' ? site.inactive.og : { ...site.defaults.og, ...link?.og };
-          const { source, canonical, fields } = await expectedPreview(root, site, path, og);
+          const { canonical, fields } = await expectedPreview(root, site, path, og);
           assert.deepEqual(page.canonical, [canonical]);
           assert.equal(page.tags.length, 10);
           assert.deepEqual(Object.fromEntries(page.tags), fields);
-          if (!decoded.has(fields['og:image'])) {
-            const { result } = await tab('Runtime.evaluate', {
-              expression: `(async () => {
-                const image = new Image();
-                image.src = 'data:${fields['og:image:type']};base64,${source.toString('base64')}';
-                await image.decode();
-                return [image.naturalWidth, image.naturalHeight];
-              })()`,
-              awaitPromise: true, returnByValue: true,
-            });
-            assert.deepEqual(result.value, [1200, 630]);
-            decoded.add(fields['og:image']);
-          }
         }
 
         const visit = url + '?text=ignored&phone=123#ignored';
@@ -135,7 +147,12 @@ test('OG-QA09: static previews and intercepted Chrome navigation agree across bu
     await t.test('OG-QA09 configured inventory, home and 404', verifyBuild);
     const { links } = await fixtureConfig();
     links[0].status = 'inactive';
-    links[1].og = { image: 'preview.png', imageAlt: "Studio's <offer>", title: 'A & B' };
+    // These valid slug directories must not be loaded as files by the fixture.
+    links[0].slug = 'constructor';
+    links[0].og = { image: 'dormant.png', imageAlt: 'Dormant card' };
+    await writeFile(join(root, 'src/assets/images/og/dormant.png'), makePng(1200, 5000));
+    links[1].slug = 'js';
+    links[1].og = { image: 'preview.png', imageAlt: "Studio's <offer>", title: 'A & B\r\nNew line' };
     await writeFile(join(root, 'src/assets/images/og/preview.png'), makePng());
     await writeFile(linksFile, JSON.stringify(links));
     await t.test('OG-QA09 inactive recovery, inherited fields and custom PNG', verifyBuild);

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadValidatedConfig } from './validate.mjs';
 import { mapOgAssets } from './images.mjs';
-import { loadDocuments, render, verifyMetadata } from './render.mjs';
+import { loadDocuments, render, verifyActions, verifyMetadata } from './render.mjs';
 import { writeOutput } from './output.mjs';
 import { checkOutput } from './budget.mjs';
 
@@ -94,7 +94,12 @@ export async function build() {
   }
 
   const headers = await readSource(join(root, 'src', '_headers'), 'utf8');
-  if (!/^\s*X-Robots-Tag:\s*noindex\s*$/im.test(headers)) throw new Error('Missing noindex header');
+  let allRoutes = false;
+  const hasNoindex = headers.split(/\r?\n/).some(line => {
+    if (/^\S/.test(line)) allRoutes = line.trim() === '/*';
+    return allRoutes && /^\s+X-Robots-Tag:\s*noindex\s*$/i.test(line);
+  });
+  if (!hasNoindex) throw new Error('Missing noindex header');
   add('_headers', headers);
 
   const documents = await loadDocuments();
@@ -111,22 +116,20 @@ export async function build() {
       whatsappUrl,
       redirectUrl: template === 'link' ? redirectUrl : undefined,
     });
-    if (!html.startsWith('<!doctype html>') || !html.includes('<meta name="robots" content="noindex">')
-        || !html.includes(`<link rel="stylesheet" href="${stylesheetUrl}">`)
-        || !html.includes('<title>') || !html.includes('<header>')
-        || !html.includes('<main>') || !html.includes('<h1>')
-        || !html.includes('class="action-primary"') || !html.includes('class="action-secondary"') || !html.trimEnd().endsWith('</html>')) {
+    const markup = html.replace(/<!--[\s\S]*?-->/g, '');
+    if (!markup.startsWith('<!doctype html>')
+        || !markup.includes(`<link rel="stylesheet" href="${stylesheetUrl}">`)
+        || !markup.includes('<title>') || !markup.includes('<header>')
+        || !markup.includes('<main>') || !markup.includes('<h1>')
+        || !markup.trimEnd().endsWith('</html>')) {
       throw new Error('Incomplete document: ' + file);
     }
     // Measure after URL encoding and HTML escaping, before replacing dist.
     if (Buffer.byteLength(html) > 10_000) throw new Error(file + ' exceeds 10000 HTML bytes');
-    verifyMetadata(html, page, file);
-    const active = template === 'link';
-    const scripts = html.match(/<script\b/gi) || [];
-    if (scripts.length !== (active ? 1 : 0) || (active && (
-      !html.includes(`<script defer src="${redirectUrl}"></script>`) ||
-      !html.includes(render('<a class="action-primary" href="{{whatsappUrl}}">', { whatsappUrl }))
-    ))) throw new Error('Invalid redirect markup: ' + file);
+    verifyMetadata(markup, page, file);
+    verifyActions(markup, file, {
+      active: template === 'link', whatsappUrl, websiteUrl: config.websiteUrl, redirectUrl,
+    });
     add(file, html);
   }
   const report = checkOutput(files, { links: config.links, assets, stylesheetUrl, redirectUrl });
