@@ -42,6 +42,10 @@ test('build is byte-stable, excludes private inputs and versions approved images
   const first = await snapshot();
   const expected = ['index.html', '404.html', '_headers', 'contact/index.html',
     'web/index.html', 'ecommerce/index.html'];
+  const cssHash = sha256(await readFile(join(root, 'src/assets/css/main.css')));
+  const stylesheet = 'assets/css/main.' + cssHash + '.css';
+  assert.equal(first[stylesheet], cssHash);
+  expected.push(stylesheet);
   for (const variant of ['default', 'inactive']) {
     const base = 'og-' + variant + '-final';
     const hash = sha256(await readFile(join(root, 'src/assets/images/og', base + '.jpg')));
@@ -52,6 +56,7 @@ test('build is byte-stable, excludes private inputs and versions approved images
   assert.deepEqual(Object.keys(first).sort(), expected.sort());
   for (const file of expected.filter(name => name.endsWith('.html'))) {
     const html = await readFile(join(dist, file), 'utf8');
+    assert.ok(html.includes(`<link rel="stylesheet" href="/${stylesheet}">`));
     assert.match(html, /<html lang="en">/);
     assert.match(html, /<meta name="robots" content="noindex">/);
     assert.doesNotMatch(html, /{{|Placeholder:|<script/);
@@ -89,6 +94,8 @@ test('invalid config, bad image, incomplete document and missing input preserve 
   run();
   const original = await snapshot();
   for (const [path, invalid, error] of [
+    [join(root, 'src/assets/css/main.css'), 'x'.repeat(10_001), /Invalid CSS size/],
+    [join(root, 'src/assets/css/main.css'), '', /Invalid CSS size/],
     [links, '[{}]', /slug: required/],
     [join(root, 'src/assets/images/og/og-default-final.jpg'), 'invalid', /invalid or mismatched/],
     [join(root, 'src/templates/document.html'), '{{unknown}}', /Missing template value/],
@@ -151,5 +158,28 @@ test('recovery uses independent general enquiry even with contact disabled', asy
     const url = new URL(html.match(/href="(https:\/\/wa\.me\/[^"]+)"/)[1].replaceAll('&#39;', "'"));
     assert.equal(url.pathname, '/' + expected.phone);
     assert.deepEqual([...url.searchParams], [['text', expected.message]]);
+  }
+});
+
+test('changing CSS versions all four templates and removes the prior stylesheet', async t => {
+  const { root, dist, links, run, snapshot } = await project(t);
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  raw[0].status = 'inactive';
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  const before = await snapshot();
+  const source = join(root, 'src/assets/css/main.css');
+  const changed = (await readFile(source, 'utf8')).padEnd(10_000, ' ');
+  await writeFile(source, changed);
+  run();
+  const after = await snapshot();
+  const name = 'assets/css/main.' + sha256(changed) + '.css';
+  assert.equal(before[name], undefined);
+  assert.deepEqual(Object.keys(after).filter(key => key.endsWith('.css')), [name]);
+  for (const file of Object.keys(after).filter(key => key.endsWith('.html'))) {
+    const html = await readFile(join(dist, file), 'utf8');
+    assert.notEqual(before[file], after[file]);
+    assert.equal(html.match(/rel="stylesheet"/g)?.length, 1);
+    assert.ok(html.includes('href="/' + name + '"'));
   }
 });

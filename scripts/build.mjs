@@ -49,6 +49,12 @@ export async function build() {
     const dot = name.lastIndexOf('.');
     add(join('assets', 'og', name.slice(0, dot) + '.' + hash + name.slice(dot)), bytes);
   }
+  const css = await readFile(join(root, 'src/assets/css/main.css'));
+  if (!css.toString().trim() || css.length > 10_000) throw new Error('Invalid CSS size (1–10000 bytes)');
+  const cssName = 'main.' + createHash('sha256').update(css).digest('hex') + '.css';
+  add(join('assets', 'css', cssName), css);
+  const stylesheetUrl = '/assets/css/' + cssName;
+
   const headers = await readFile(join(root, 'src', '_headers'), 'utf8');
   if (!/^\s*X-Robots-Tag:\s*noindex\s*$/im.test(headers)) throw new Error('Missing noindex header');
   add('_headers', headers);
@@ -57,12 +63,14 @@ export async function build() {
   for (const { file, template, destination = config.generalEnquiry, ...page } of pages(config)) {
     const html = render(documents.get(template), {
       ...page,
+      stylesheetUrl,
       language: config.language,
       name: config.name,
       websiteUrl: config.websiteUrl,
       whatsappUrl: `https://wa.me/${destination.phone}?text=${encodeURIComponent(destination.message)}`,
     });
     if (!html.startsWith('<!doctype html>') || !html.includes('<meta name="robots" content="noindex">')
+        || !html.includes(`<link rel="stylesheet" href="${stylesheetUrl}">`)
         || !html.includes('<title>') || !html.includes('<header>')
         || !html.includes('<main>') || !html.includes('<h1>')
         || !html.includes('class="action-primary"') || !html.includes('class="action-secondary"') || !html.trimEnd().endsWith('</html>')) {
