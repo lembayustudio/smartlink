@@ -6,6 +6,7 @@ import { loadValidatedConfig } from './validate.mjs';
 import { mapOgAssets } from './images.mjs';
 import { loadDocuments, render, verifyMetadata } from './render.mjs';
 import { writeOutput } from './output.mjs';
+import { checkOutput } from './budget.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -128,7 +129,9 @@ export async function build() {
     ))) throw new Error('Invalid redirect markup: ' + file);
     add(file, html);
   }
+  const report = checkOutput(files, { links: config.links, assets, stylesheetUrl, redirectUrl });
   await writeOutput(root, files);
+  if (import.meta.main) console.log(report.join('\n'));
   return files.size;
 }
 

@@ -34,6 +34,15 @@ test('Chrome navigation with intercepted destinations', {
     await promisify(execFile)(process.execPath, [join(root, 'scripts/build.mjs')]);
 
     const routes = new Map();
+    const icons = new Map();
+    for (const [name, type] of [['favicon.svg', 'image/svg+xml'], ['favicon.ico', 'image/x-icon'],
+      ['apple-touch-icon.png', 'image/png']]) {
+      const bytes = await readFile(join(root, 'dist', name));
+      routes.set('/' + name, response(bytes, type));
+      icons.set('/' + name, bytes.length);
+    }
+    const iconRequests = [];
+    const unexpected = new Set();
     const path = '/web/?phone=123&text=injected&url=https://other.test/#ignore';
     routes.set('/start', response(`<a id="start" href="${path}">Start</a>`));
     for (const route of ['/', '/web/', '/contact/', '/missing/']) {
@@ -56,11 +65,17 @@ test('Chrome navigation with intercepted destinations', {
     const tab = await openTab(t, chrome, join(root, 'profile'), (url, type) => {
       const request = new URL(url);
       if (request.origin !== origin) {
-        if (type !== 'Document') return response('', 'text/plain', 404);
+        if (type !== 'Document') {
+          // Chrome may request a favicon for the synthetic destination page.
+          if (request.pathname !== '/favicon.ico') unexpected.add(request.origin + request.pathname);
+          return response('', 'text/plain', 404);
+        }
         attempts.push(url);
         if (mode === 'blocked') return { responseCode: 204 };
         return response('<title>Intercepted</title>');
       }
+      if (icons.has(request.pathname)) iconRequests.push(request.pathname);
+      if (!routes.has(request.pathname)) unexpected.add(request.pathname);
       if (request.pathname.endsWith('.js')) {
         scripts.push(request.pathname);
         if (mode === 'missing') return response('', 'text/javascript', 404);
@@ -132,6 +147,13 @@ test('Chrome navigation with intercepted destinations', {
         }
       });
     }
+    await t.test('no undeclared resource loads, favicon requests counted separately', () => {
+      assert.deepEqual([...unexpected], []);
+      for (const [path, size] of icons) {
+        const count = iconRequests.filter(name => name === path).length;
+        t.diagnostic(`${path}: ${count} requests across scenarios, ${size} bytes per file`);
+      }
+    });
   } finally {
     t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
   }

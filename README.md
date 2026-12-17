@@ -26,3 +26,24 @@ Only active links load the deferred, versioned redirect script. It attempts
 one same-tab navigation using the WhatsApp button's URL. Both native links
 remain usable if the script fails or navigation is blocked. Root, inactive
 and 404 pages use no JavaScript. Live verification is pending. Do not deploy.
+
+## Build budgets
+
+The build reports uncompressed bytes for each generated page. The total includes
+the final HTML (including inline icons), shared CSS, logo and, for active links,
+the redirect script. These are file sizes, without HTTP headers or compression.
+
+| Resource | Maximum bytes |
+| --- | ---: |
+| HTML per page | 10,000 |
+| Shared CSS | 10,000 |
+| Logo | 15,000 |
+| Active redirect script | 2,000 |
+| Active page total | 37,000 |
+| Home, inactive or 404 total | 35,000 (zero JS) |
+
+Favicon sizes and Chrome test requests are reported separately. OG previews and
+external destinations are excluded. New resource loads require a corresponding
+update to the budget checks. Only configured pages, fixed public files and
+versioned assets may enter the staged build. A failed check leaves the previous
+output in place.

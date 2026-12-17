@@ -1,3 +1,4 @@
+import { checkOutput } from '../../scripts/budget.mjs';
 import { fixtureLinks } from '../fixtures/config.mjs';
 import { makePng } from '../fixtures/png.mjs';
 import { test } from 'node:test';
@@ -26,6 +27,7 @@ async function project(t, { production = false } = {}) {
     });
     assert.equal(result.status, failure ? 1 : 0, result.stderr);
     if (failure) assert.match(result.stderr, failure);
+    return result.stdout;
   }
   async function snapshot() {
     const contents = {};
@@ -322,7 +324,7 @@ test('linked non-OG inputs cannot be copied into a build', async t => {
   const { root, run, snapshot } = await project(t);
   run();
   const previous = await snapshot();
-  for (const file of ['assets/images/favicon.ico', 'templates/home.html', 'assets/css/main.css']) {
+  for (const file of ['assets/images/favicon.ico', 'templates/home.html', 'assets/css/main.css', 'assets/js/redirect.js']) {
     const path = join(root, 'src', file);
     const bytes = await readFile(path);
     await rm(path);
@@ -471,4 +473,93 @@ test('custom artwork is versioned, removed when dormant and restored on reactiva
   assert.equal(after[path(changed)], sha256(changed));
   assert.equal(await page(), html.replace(path(png), path(changed)));
   assert.equal(after['index.html'], before['index.html']);
+});
+
+test('exact uncompressed limits pass for active and recovery pages, one extra byte fails', async t => {
+  const { root, dist, links, run, snapshot } = await project(t);
+  const [active, inactive] = JSON.parse(await readFile(links, 'utf8'));
+  inactive.status = 'inactive';
+  await writeFile(links, JSON.stringify([active, inactive]));
+  run();
+  const initial = await snapshot();
+  for (const [source, limit] of [
+    ['assets/css/main.css', 10_000], ['assets/images/lembayu-logo.svg', 15_000],
+    ['assets/js/redirect.js', 2_000],
+  ]) {
+    const path = join(root, 'src', source);
+    const bytes = await readFile(path);
+    await writeFile(path, Buffer.concat([bytes, Buffer.alloc(limit - bytes.length, 32)]));
+  }
+  for (const [template, output] of [['home', 'index.html'], ['404', '404.html'],
+    ['link', 'contact/index.html'], ['inactive', 'web/index.html']]) {
+    const path = join(root, 'src/templates', template + '.html');
+    const padding = 10_000 - (await readFile(join(dist, output))).length;
+    await writeFile(path, ' '.repeat(padding) + await readFile(path, 'utf8'));
+  }
+  const report = run();
+  assert.match(report, /contact[/\\]index.html: 37000\/37000 bytes \(JS 2000\)/);
+  assert.equal(report.match(/35000\/35000 bytes \(JS 0\)/g)?.length, 3);
+  const atLimit = await snapshot();
+  const script = files => Object.keys(files).filter(path => path.endsWith('.js'));
+  assert.equal(script(atLimit).length, 1);
+  assert.notDeepEqual(script(initial), script(atLimit));
+
+  const path = join(root, 'src/assets/js/redirect.js');
+  const bytes = await readFile(path);
+  for (const invalid of [Buffer.alloc(0), Buffer.alloc(2000, 32), Buffer.concat([bytes, Buffer.from(' ')])]) {
+    await writeFile(path, invalid);
+    run(/Invalid redirect script size/);
+    assert.deepEqual(await snapshot(), atLimit);
+  }
+  await writeFile(path, bytes);
+  const page = join(root, 'src/templates/link.html');
+  await writeFile(page, ' ' + await readFile(page, 'utf8'));
+  run(/exceeds 10000 HTML bytes/);
+  assert.deepEqual(await snapshot(), atLimit);
+});
+
+test('unbudgeted loads and executable recovery markup cannot replace dist', async t => {
+  const { root, run, snapshot } = await project(t);
+  run();
+  const before = await snapshot();
+  for (const [file, extra, error] of [
+    ['templates/partials/head.html', '<link rel="preload" href="/assets/og/card.jpg" as="image">', /page resource/],
+    ['templates/home.html', '<img src="/extra.png">', /page resource/],
+    ['templates/404.html', '<svg onload="foo()"></svg>', /page resource/],
+    ['templates/home.html', '<script>foo()</script>', /redirect markup/],
+    ['templates/link.html', '<script src="/extra.js"></script>', /redirect markup/],
+    ['_headers', '/*\n  Link: </extra.css>; rel=preload\n', /Unexpected resource or redirect header/],
+    ['assets/css/main.css', '@import "extra.css";', /CSS resource/],
+    ['assets/css/main.css', 'body { background: url(extra.png) }', /CSS resource/],
+  ]) {
+    const path = join(root, 'src', file);
+    const source = await readFile(path, 'utf8');
+    await writeFile(path, extra + source);
+    run(error);
+    assert.deepEqual(await snapshot(), before);
+    await writeFile(path, source);
+  }
+});
+
+test('private and stale files cannot be included even in a proposed build manifest', async t => {
+  const { dist, links, run, snapshot } = await project(t);
+  run();
+  const paths = Object.keys(await snapshot());
+  const files = new Map();
+  for (const path of paths) files.set(join(path), await readFile(join(dist, path)));
+  const inputs = {
+    links: JSON.parse(await readFile(links, 'utf8')),
+    assets: paths.filter(path => path.startsWith('assets/og/')).map(path => ({ path })),
+    stylesheetUrl: '/' + paths.find(path => path.endsWith('.css')),
+    redirectUrl: '/' + paths.find(path => path.endsWith('.js')),
+  };
+  checkOutput(files, inputs);
+  for (const extra of ['config/links.json', 'assets/js/redirect.js.map', 'assets/og/og-custom-master.svg',
+    'assets/js/redirect.old.js', 'unknown/index.html']) {
+    files.set(join(extra), Buffer.from('unexpected'));
+    assert.throws(() => checkOutput(files, inputs), /Unexpected public file/);
+    files.delete(join(extra));
+  }
+  files.delete('404.html');
+  assert.throws(() => checkOutput(files, inputs), /Missing public files/);
 });
