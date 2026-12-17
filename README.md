@@ -12,5 +12,15 @@ Keep source files outside it. Concurrent builds stop if `.smartlink-build/` exis
 After an interrupted build, confirm no build is running and inspect that directory
 before cleanup. If `dist/` is missing, restore `.smartlink-build/previous/` first.
 
-The four HTML templates include native links. Approved production assets are integrated. Full
-social metadata and redirection are pending. Do not deploy this output.
+The home page and known links include a canonical URL and ten Open Graph tags
+in the initial HTML. The 404 page omits both. The build checks these tags
+against the resolved values before replacing `dist/`.
+
+Active links inherit missing OG fields from `site.defaults.og`. For custom
+artwork, put a 1200×630 JPEG or PNG in `src/assets/images/og/` and set both
+`og.image` (filename only) and `og.imageAlt` on the link. Target 300 KB or
+less, with a hard limit of 1 MB. Inactive links use the shared inactive
+preview. Their overrides are still validated and restored on reactivation.
+
+Navigation uses native links. Automatic redirection and live social preview
+testing are pending. Do not deploy this output.

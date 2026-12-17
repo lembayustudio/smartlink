@@ -1,4 +1,5 @@
 import { fixtureLinks } from '../fixtures/config.mjs';
+import { makePng } from '../fixtures/png.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -350,4 +351,105 @@ test('initial HTML contains one complete OG preview per known route and none on 
     assert.doesNotMatch(html, /Dormant title|<tag>/);
   }
   assert.doesNotMatch(await readFile(join(dist, '404.html'), 'utf8'), /og:|rel="canonical"/);
+});
+
+test('incorrect metadata blocks promotion and preserves the previous output', async t => {
+  const { root, run, snapshot } = await project(t);
+  run();
+  const previous = await snapshot();
+  const templates = join(root, 'src/templates');
+  const partial = 'partials/metadata.html';
+  for (const [file, change] of [
+    [partial, () => ''],
+    [partial, s => s + '\n<meta property="og:type" content="website">'],
+    [partial, s => s.replace('{{ogUrl}}', '{{ogImage}}')],
+    [partial, s => s.replace('og:image:alt', 'og:image:type')],
+    [partial, s => s.replace('{{ogDescription}}', '{{description}}')],
+    [partial, s => s.replace('{{ogImage}}', '{{canonicalUrl}}')],
+    [partial, s => s.replace('href="{{canonicalUrl}}"', 'href="/"')],
+    [partial, s => '<!--' + s + '-->'],
+    ['document.html', s => s.replace('{{>metadata}}', '').replace('<body>', '<body>{{>metadata}}')],
+    ['home.html', s => s + '<meta property="og:title" content="Duplicate">'],
+    ['404.html', s => s + '<link rel="canonical" href="/">'],
+    ['404.html', s => s + '<meta property="og:image" content="unexpected">'],
+  ]) {
+    const path = join(templates, file);
+    const original = await readFile(path, 'utf8');
+    await writeFile(path, change(original));
+    run(/Invalid metadata/);
+    assert.deepEqual(await snapshot(), previous);
+    await writeFile(path, original);
+  }
+});
+
+test('invalid OG overrides cannot fall back or replace dist, even when inactive', async t => {
+  const { links, run, snapshot } = await project(t);
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  run();
+  const previous = await snapshot();
+  for (const [og, error] of [
+    [{ title: ' ' }, /og.title: expected/],
+    [{ description: null }, /og.description: expected/],
+    [{ image: 'og-default-final.jpg' }, /imageAlt: required/],
+    [{ image: 'card.svg', imageAlt: 'Card' }, /local JPEG or PNG/],
+    [{ image: 'absent.jpg', imageAlt: 'Card' }, /ENOENT/],
+    [{ imageAlt: '' }, /imageAlt: expected/],
+    [{ title: '&'.repeat(1800) }, /exceeds 10000 HTML bytes/],
+  ]) {
+    raw[0].og = og;
+    raw[0].status = 'active';
+    await writeFile(links, JSON.stringify(raw));
+    run(error);
+    assert.deepEqual(await snapshot(), previous);
+    if (og.image) {
+      raw[0].status = 'inactive';
+      await writeFile(links, JSON.stringify(raw));
+      run(error);
+      assert.deepEqual(await snapshot(), previous);
+    }
+  }
+});
+
+test('custom artwork is versioned, removed when dormant and restored on reactivation', async t => {
+  const { root, dist, links, run, snapshot } = await project(t);
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  const card = join(root, 'src/assets/images/og/offer.png');
+  const png = makePng();
+  const path = bytes => 'assets/og/offer.' + sha256(bytes) + '.png';
+  const page = () => readFile(join(dist, 'web/index.html'), 'utf8');
+  raw[1].og = { description: 'Order "A" & <B>', image: 'offer.png', imageAlt: "Today's offer" };
+  await writeFile(card, png);
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  const before = await snapshot();
+  const html = await page();
+  assert.equal(before[path(png)], sha256(png));
+  assert.ok(html.includes('property="og:title" content="Lembayu Studio"'));
+  assert.ok(html.includes('property="og:description" content="Order &quot;A&quot; &amp; &lt;B&gt;"'));
+  assert.ok(html.includes('property="og:image:alt" content="Today&#39;s offer"'));
+  assert.ok(html.includes('property="og:image:type" content="image/png"'));
+  assert.ok(html.includes('property="og:image" content="https://go.lembayu.com/' + path(png) + '"'));
+
+  raw[1].status = 'inactive';
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  const inactive = await page();
+  assert.match(inactive, /og-inactive-final\.[a-f0-9]{64}\.jpg/);
+  assert.match(inactive, /property="og:image:type" content="image\/jpeg"/);
+  assert.doesNotMatch(inactive, /offer|Order &quot;/);
+  assert.equal((await snapshot())[path(png)], undefined);
+
+  raw[1].status = 'active';
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  assert.deepEqual(await snapshot(), before);
+
+  const changed = makePng(1200, png.length + 100);
+  await writeFile(card, changed);
+  run();
+  const after = await snapshot();
+  assert.equal(after[path(png)], undefined);
+  assert.equal(after[path(changed)], sha256(changed));
+  assert.equal(await page(), html.replace(path(png), path(changed)));
+  assert.equal(after['index.html'], before['index.html']);
 });

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadValidatedConfig } from './validate.mjs';
 import { mapOgAssets } from './images.mjs';
-import { loadDocuments, render } from './render.mjs';
+import { loadDocuments, render, verifyMetadata } from './render.mjs';
 import { writeOutput } from './output.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -108,6 +108,7 @@ export async function build() {
     }
     // Measure after URL encoding and HTML escaping, before replacing dist.
     if (Buffer.byteLength(html) > 10_000) throw new Error(file + ' exceeds 10000 HTML bytes');
+    verifyMetadata(html, page, file);
     add(file, html);
   }
   await writeOutput(root, files);
