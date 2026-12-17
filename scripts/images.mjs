@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +13,14 @@ export function validImageName(name) {
   return typeof name === 'string' && /^[a-z0-9][a-z0-9_-]*\.(?:jpe?g|png)$/i.test(name);
 }
 
+const ogWidth = 1200;
+const ogHeight = 630;
+const isPng = name => /\.png$/i.test(name);
+
 function dimensions(width, height) {
-  if (width !== 1200 || height !== 630) throw new Error('expected 1200x630 pixels');
+  if (width !== ogWidth || height !== ogHeight) {
+    throw new Error(`expected ${ogWidth}x${ogHeight} pixels`);
+  }
 }
 
 // Check container structure and frame dimensions, not colour fidelity or visual quality.
@@ -90,7 +97,7 @@ export async function checkImages(images, errors, directory = defaultDir, imageF
       if (stat.size > maxBytes) throw new Error('image exceeds 1 MB');
       const bytes = await readFile(path);
       if (bytes.length !== stat.size) throw new Error('image changed while reading');
-      if (!(/\.png$/i.test(name) ? png(bytes) : jpeg(bytes))) {
+      if (!(isPng(name) ? png(bytes) : jpeg(bytes))) {
         throw new Error('invalid or mismatched JPEG/PNG');
       }
       // Pass the exact inspected bytes to the build, without reopening the path.
@@ -101,4 +108,23 @@ export async function checkImages(images, errors, directory = defaultDir, imageF
     }
   }
   return warnings;
+}
+
+// Only consume validated, publishable buffers from loadValidatedConfig.
+// Keep URL paths slash-based even on Windows. The output writer uses this same path.
+export function mapOgAssets(images, baseUrl) {
+  const assets = new Map();
+  for (const [name, bytes] of images) {
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const dot = name.lastIndexOf('.');
+    const path = 'assets/og/' + name.slice(0, dot) + '.' + hash + name.slice(dot);
+    assets.set(name, {
+      path, bytes,
+      url: new URL('/' + path, baseUrl).href,
+      type: isPng(name) ? 'image/png' : 'image/jpeg',
+      width: String(ogWidth),
+      height: String(ogHeight),
+    });
+  }
+  return assets;
 }
