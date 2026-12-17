@@ -93,14 +93,7 @@ export async function build() {
     redirectUrl = '/assets/js/' + name;
   }
 
-  const headers = await readSource(join(root, 'src', '_headers'), 'utf8');
-  let allRoutes = false;
-  const hasNoindex = headers.split(/\r?\n/).some(line => {
-    if (/^\S/.test(line)) allRoutes = line.trim() === '/*';
-    return allRoutes && /^\s+X-Robots-Tag:\s*noindex\s*$/i.test(line);
-  });
-  if (!hasNoindex) throw new Error('Missing noindex header');
-  add('_headers', headers);
+  add('_headers', await readSource(join(root, 'src', '_headers')));
 
   const documents = await loadDocuments();
   for (const { path, template, destination = config.generalEnquiry, ...page } of resolvePages(config, assets)) {

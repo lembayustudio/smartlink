@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { verifyHeaders } from './headers.mjs';
 
 const logo = 'assets/images/lembayu-logo.svg';
 const icons = ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png'];
@@ -47,9 +48,7 @@ export function checkOutput(files, { links, assets, stylesheetUrl, redirectUrl }
   }
   if (allowed.size) throw new Error('Missing public files: ' + [...allowed].join(', '));
 
-  if (/^\s*(?:Link|Refresh)\s*:/im.test(files.get('_headers').toString())) {
-    throw new Error('Unexpected resource or redirect header');
-  }
+  verifyHeaders(files.get('_headers').toString('utf8'));
   const styles = files.get(css).toString().replace(/\/\*[\s\S]*?\*\//g, '');
   if (/@(?:import|font-face)\b|\b(?:url|image-set)\s*\(/i.test(styles)) {
     throw new Error('Unexpected CSS resource');

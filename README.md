@@ -27,6 +27,18 @@ one same-tab navigation using the WhatsApp button's URL. Both native links
 remain usable if the script fails or navigation is blocked. Root, inactive
 and 404 pages use no JavaScript. Live verification is pending. Do not deploy.
 
+## Response headers
+
+The build copies `src/_headers` to `dist/_headers`. Before replacing `dist/`, it
+checks the output against the six required fields in `scripts/headers.mjs`.
+Keep one global `/*` rule and use the existing field names, indentation and
+values. Review any policy change alongside the validator and tests.
+
+The Chrome navigation tests apply these response headers to top-level pages
+and their assets. The separate iframe layout test measures geometry without
+the frame restrictions. Check actual Cloudflare responses, including errors
+and redirects, in staging.
+
 ## Build budgets
 
 The build reports uncompressed bytes for each generated page. The total includes
