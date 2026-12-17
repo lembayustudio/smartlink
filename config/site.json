@@ -1,1 +1,31 @@
-{}
+{
+  "name": "Lembayu Studio",
+  "baseUrl": "https://go.lembayu.com",
+  "websiteUrl": "https://lembayu.com",
+  "language": "en",
+  "defaults": {
+    "destination": {
+      "type": "whatsapp",
+      "phone": "60142491387",
+      "message": "Hi Lembayu Studio, saya berminat nak tahu lebih lanjut tentang servis yang ditawarkan."
+    },
+    "og": {
+      "title": "Lembayu Studio",
+      "description": "Ideas into digital. Explore our work or get in touch.",
+      "image": "og-default-final.jpg",
+      "imageAlt": "Lembayu Studio — Ideas into Digital"
+    }
+  },
+  "inactive": {
+    "page": {
+      "title": "Link Unavailable — Lembayu Studio",
+      "description": "This link is currently inactive. You can still visit our website or contact us on WhatsApp."
+    },
+    "og": {
+      "title": "Link unavailable | Lembayu Studio",
+      "description": "This link is currently inactive. You can still get in touch with Lembayu Studio.",
+      "image": "og-inactive-final.jpg",
+      "imageAlt": "Lembayu Studio — Link unavailable"
+    }
+  }
+}

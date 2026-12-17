@@ -1,1 +1,75 @@
-throw new Error('Build not implemented; deployment prohibited.');
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadValidatedConfig } from './validate.mjs';
+import { loadDocument, render } from './render.mjs';
+import { writeOutput } from './output.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+
+function pages(config) {
+  return [
+    {
+      file: 'index.html',
+      title: config.name,
+      heading: 'Welcome to Lembayu Studio.',
+      description: 'Explore our work or get in touch with us.',
+    },
+    ...config.links.map(link => ({
+      file: join(link.slug, 'index.html'),
+      title: link.page.title,
+      heading: link.status === 'active' ? "Let's get in touch." : 'This link is unavailable.',
+      description: link.page.description,
+    })),
+    {
+      file: '404.html',
+      title: 'Link Not Found — Lembayu Studio',
+      heading: 'Link not found.',
+      description: "The link you're looking for doesn't exist. You can still visit our website or contact us on WhatsApp.",
+    },
+  ];
+}
+
+export async function build() {
+  const images = new Map();
+  const config = await loadValidatedConfig(
+    new URL('../config/', import.meta.url), join(root, 'src/assets/images/og'), images,
+  );
+  const files = new Map();
+  function add(name, data) {
+    if (files.has(name)) throw new Error('Output collision: ' + name);
+    files.set(name, Buffer.from(data));
+  }
+
+  // Explicit inputs only. Do not recursively publish src, config or private artwork.
+  for (const [name, bytes] of images) {
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const dot = name.lastIndexOf('.');
+    add(join('assets', 'og', name.slice(0, dot) + '.' + hash + name.slice(dot)), bytes);
+  }
+  const headers = await readFile(join(root, 'src', '_headers'), 'utf8');
+  if (!/^\s*X-Robots-Tag:\s*noindex\s*$/im.test(headers)) throw new Error('Missing noindex header');
+  add('_headers', headers);
+
+  const document = await loadDocument();
+  for (const { file, ...page } of pages(config)) {
+    const html = render(document, { language: config.language, ...page });
+    if (!html.startsWith('<!doctype html>') || !html.includes('<meta name="robots" content="noindex">')
+        || !html.includes('<title>') || !html.includes('<h1>') || !html.trimEnd().endsWith('</html>')) {
+      throw new Error('Incomplete document: ' + file);
+    }
+    add(file, html);
+  }
+  await writeOutput(root, files);
+  return files.size;
+}
+
+if (import.meta.main) {
+  try {
+    console.log(`Built and verified ${await build()} files in dist/ (development only).`);
+  } catch (error) {
+    console.error('Build failed:', error.message);
+    process.exitCode = 1;
+  }
+}

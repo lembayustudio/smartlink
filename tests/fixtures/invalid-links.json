@@ -1,0 +1,16 @@
+[
+  {
+    "slug": "contact",
+    "status": "inactive",
+    "page": { "title": "Example", "description": "Dormant link" },
+    "destination": { "type": "url", "phone": null, "message": "" },
+    "og": { "image": "../outside.png" }
+  },
+  {
+    "slug": "contact",
+    "status": "draft",
+    "page": { "title": 123, "html": true },
+    "unexpected": true
+  },
+  { "slug": "assets", "status": "active", "page": null }
+]
