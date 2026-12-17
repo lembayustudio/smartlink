@@ -161,6 +161,49 @@ test('Chrome navigation with intercepted destinations', {
         await tab('Emulation.setScriptExecutionDisabled', { value: false });
       }
     });
+    await t.test('keyboard focus rings stay visible in short viewports', async () => {
+      async function tabTo(page, action, reverse = false) {
+        for (const type of ['rawKeyDown', 'keyUp']) {
+          await tab('Input.dispatchKeyEvent', {
+            type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: reverse ? 8 : 0,
+          });
+        }
+        const label = `${page} ${reverse ? 'Shift+Tab' : 'Tab'} to ${action}`;
+        await until(label, async () => {
+          const { result } = await tab('Runtime.evaluate', {
+            expression: `(() => {
+              const link = document.activeElement;
+              const rect = link.getBoundingClientRect();
+              const style = getComputedStyle(link);
+              return link.matches('.action-${action}:focus-visible') &&
+                style.outlineWidth === '2px' && style.outlineOffset === '3px' &&
+                rect.top >= 5 && rect.bottom <= innerHeight - 5 &&
+                rect.left >= 5 && rect.right <= innerWidth - 5;
+            })()`,
+          });
+          return result.value === true;
+        });
+      }
+
+      // Keep the active page available for manual navigation. Let Chrome
+      // scroll on keyboard input without moving the viewport ourselves.
+      await tab('Emulation.setScriptExecutionDisabled', { value: true });
+      try {
+        for (const [width, height] of [[390, 320], [667, 375], [320, 200], [360, 360]]) {
+          await tab('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+          for (const route of ['/', '/web/', '/contact/', '/missing/']) {
+            await visit(route);
+            const page = `${route} ${width}x${height}`;
+            await tabTo(page, 'primary');
+            await tabTo(page, 'secondary');
+            await tabTo(page, 'primary', true);
+          }
+        }
+      } finally {
+        await tab('Emulation.clearDeviceMetricsOverride');
+        await tab('Emulation.setScriptExecutionDisabled', { value: false });
+      }
+    });
     await t.test('no undeclared resource loads, favicon requests counted separately', () => {
       assert.deepEqual([...unexpected], []);
       for (const [path, size] of icons) {
