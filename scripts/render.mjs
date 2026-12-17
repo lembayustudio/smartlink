@@ -23,6 +23,7 @@ export async function loadDocuments() {
   const directory = new URL('../src/templates/', import.meta.url);
   const read = async name => (await readSource(new URL(name + '.html', directory), 'utf8')).trimEnd();
   const shell = await read('document');
+  const metadata = await read('partials/metadata');
   const partials = {
     head: await read('partials/head'),
     brand: await read('partials/brand'),
@@ -32,9 +33,8 @@ export async function loadDocuments() {
   const documents = new Map();
   for (const type of ['home', 'link', 'inactive', '404']) {
     const body = await read(type);
-    const canonical = type === '404' ? '' : '<link rel="canonical" href="{{canonicalUrl}}">';
     const source = shell.replace('{{>body}}', () => body)
-      .replace('{{>canonical}}', () => canonical)
+      .replace('{{>metadata}}', () => type === '404' ? '' : metadata)
       .replace(/{{>(\w+)}}/g, (token, name) => Object.hasOwn(partials, name) ? partials[name] : token);
     documents.set(type, source + '\n');
   }

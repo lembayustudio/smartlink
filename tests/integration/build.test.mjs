@@ -313,3 +313,41 @@ test('linked non-OG inputs cannot be copied into a build', async t => {
     await writeFile(path, bytes);
   }
 });
+
+test('initial HTML contains one complete OG preview per known route and none on 404', async t => {
+  const { root, dist, links, run } = await project(t);
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  raw[0].og.title = 'A & B "<tag>" {{ogUrl}}';
+  raw[1].status = 'inactive';
+  raw[1].og = { title: 'Dormant title' };
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  const site = JSON.parse(await readFile(join(root, 'config/site.json'), 'utf8'));
+  const origin = 'https://go.lembayu.com';
+  for (const link of [null, ...raw]) {
+    const route = link ? '/' + link.slug + '/' : '/';
+    const html = await readFile(join(dist, route.slice(1), 'index.html'), 'utf8');
+    const [head, rest] = html.split('</head>');
+    assert.doesNotMatch(rest, /property="og:/);
+    const tags = [...head.matchAll(/<meta property="(og:[^"]+)" content="([^"]*)">/g)];
+    assert.equal(tags.length, 10);
+    const og = link?.status === 'inactive' ? site.inactive.og : site.defaults.og;
+    const hash = sha256(await readFile(join(root, 'src/assets/images/og', og.image)));
+    const image = '/assets/og/' + og.image.replace('.jpg', '.' + hash + '.jpg');
+    assert.equal(sha256(await readFile(join(dist, image))), hash);
+    assert.deepEqual(Object.fromEntries(tags.map(([, key, value]) => [key, value])), {
+      'og:title': link === raw[0] ? 'A &amp; B &quot;&lt;tag&gt;&quot; &#123;&#123;ogUrl&#125;&#125;' : og.title,
+      'og:description': og.description,
+      'og:type': 'website',
+      'og:site_name': site.name,
+      'og:url': origin + route,
+      'og:image': origin + image,
+      'og:image:width': '1200',
+      'og:image:height': '630',
+      'og:image:type': 'image/jpeg',
+      'og:image:alt': og.imageAlt,
+    });
+    assert.doesNotMatch(html, /Dormant title|<tag>/);
+  }
+  assert.doesNotMatch(await readFile(join(dist, '404.html'), 'utf8'), /og:|rel="canonical"/);
+});
