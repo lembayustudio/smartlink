@@ -11,20 +11,20 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 function pages(config) {
   return [
     {
-      file: 'index.html',
+      path: '/',
       title: config.name,
       template: 'home',
       description: 'Explore our work or get in touch with us.',
     },
     ...config.links.map(link => ({
-      file: join(link.slug, 'index.html'),
+      path: `/${link.slug}/`,
       title: link.page.title,
       template: link.status === 'active' ? 'link' : 'inactive',
       destination: link.destination,
       description: link.page.description,
     })),
     {
-      file: '404.html',
+      path: null,
       title: 'Link Not Found — Lembayu Studio',
       template: '404',
       description: "The link you're looking for doesn't exist. You can still visit our website or contact us on WhatsApp.",
@@ -67,10 +67,14 @@ export async function build() {
   add('_headers', headers);
 
   const documents = await loadDocuments();
-  for (const { file, template, destination = config.generalEnquiry, ...page } of pages(config)) {
+  for (const { path, template, destination = config.generalEnquiry, ...page } of pages(config)) {
+    // Keep public paths slash-based even when building on Windows.
+    const file = path ? join(path.slice(1), 'index.html') : '404.html';
+    const canonicalUrl = path ? new URL(path, config.baseUrl).href : null;
     const html = render(documents.get(template), {
       ...page,
       stylesheetUrl,
+      canonicalUrl,
       language: config.language,
       name: config.name,
       websiteUrl: config.websiteUrl,

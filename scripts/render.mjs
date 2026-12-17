@@ -32,7 +32,9 @@ export async function loadDocuments() {
   const documents = new Map();
   for (const type of ['home', 'link', 'inactive', '404']) {
     const body = await read(type);
+    const canonical = type === '404' ? '' : '<link rel="canonical" href="{{canonicalUrl}}">';
     const source = shell.replace('{{>body}}', () => body)
+      .replace('{{>canonical}}', () => canonical)
       .replace(/{{>(\w+)}}/g, (token, name) => Object.hasOwn(partials, name) ? partials[name] : token);
     documents.set(type, source + '\n');
   }

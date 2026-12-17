@@ -202,3 +202,39 @@ test('changing CSS versions all four templates and removes the prior stylesheet'
     assert.ok(html.includes('href="/' + name + '"'));
   }
 });
+
+test('canonical, same-tab and fallback links follow the effective route at every status', async t => {
+  const { root, dist, links, run } = await project(t);
+  const site = JSON.parse(await readFile(join(root, 'config/site.json'), 'utf8'));
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  const general = site.defaults.destination;
+  raw.push({ ...raw[1], slug: 'test-2026', destination: {
+    phone: '60123456789', message: 'A&B? 50% + #1\n👋',
+  } });
+  for (const status of ['active', 'inactive', 'active']) {
+    for (const link of raw) link.status = status;
+    await writeFile(links, JSON.stringify(raw));
+    run();
+    for (const link of [null, ...raw, { error: true }]) {
+      const route = link?.slug ? '/' + link.slug + '/' : '/';
+      const file = link?.error ? '404.html' : route.slice(1) + 'index.html';
+      const html = await readFile(join(dist, file), 'utf8');
+      const canonical = [...html.matchAll(/<link rel="canonical" href="([^"]+)"/g)].map(m => m[1]);
+      assert.deepEqual(canonical, link?.error ? [] : ['https://go.lembayu.com' + route]);
+      assert.doesNotMatch(html, /<base\b|\starget=|\sonclick=|<script\b|http-equiv="refresh"/i);
+      const active = link?.status === 'active';
+      const expected = active ? { ...general, ...link.destination } : general;
+      const whatsapp = 'https://wa.me/' + expected.phone + '?text=' + encodeURIComponent(expected.message);
+      const hrefs = [...html.matchAll(/<a\s[^>]*href="([^"]+)"/g)].map(m => m[1].replaceAll('&#39;', "'"));
+      assert.deepEqual(hrefs, active ? [whatsapp, site.websiteUrl] : [site.websiteUrl, whatsapp]);
+    }
+  }
+});
+
+test('static hosting config keeps directory routing and the custom error page', async () => {
+  const settings = JSON.parse(await readFile(new URL('../../wrangler.jsonc', import.meta.url), 'utf8'));
+  assert.equal(settings.assets.directory, './dist');
+  assert.equal(settings.assets.html_handling, 'auto-trailing-slash');
+  assert.equal(settings.assets.not_found_handling, '404-page');
+  assert.equal(settings.main, undefined);
+});
