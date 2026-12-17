@@ -42,6 +42,21 @@ test('build is byte-stable, excludes private inputs and versions approved images
   const first = await snapshot();
   const expected = ['index.html', '404.html', '_headers', 'contact/index.html',
     'web/index.html', 'ecommerce/index.html'];
+  const cssHash = sha256(await readFile(join(root, 'src/assets/css/main.css')));
+  const stylesheet = 'assets/css/main.' + cssHash + '.css';
+  assert.equal(first[stylesheet], cssHash);
+  expected.push(stylesheet);
+  const approvedAssets = {
+    "assets/images/lembayu-logo.svg": "05432d5fbe1550438ee90e2d3bd8a49b25c5e47180d3b987ba292bcf0505451b",
+    "licenses/LUCIDE-LICENSE.txt": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+    "favicon.ico": "a9fb181cfb22488c93265105908445724a46ac0b6f7e3f30d2c76cd0221d98fb",
+    "favicon.svg": "965ce1966bd8e08cb03a8f902537ca5132f30bc8d75a7d68d20e186197679db9",
+    "apple-touch-icon.png": "f1fc59d948d28c372476bf5e177fc981118c8670d24b65b3bab5e312057d7f3f"
+  };
+  for (const [file, hash] of Object.entries(approvedAssets)) {
+    assert.equal(first[file], hash);
+    expected.push(file);
+  }
   for (const variant of ['default', 'inactive']) {
     const base = 'og-' + variant + '-final';
     const hash = sha256(await readFile(join(root, 'src/assets/images/og', base + '.jpg')));
@@ -52,6 +67,7 @@ test('build is byte-stable, excludes private inputs and versions approved images
   assert.deepEqual(Object.keys(first).sort(), expected.sort());
   for (const file of expected.filter(name => name.endsWith('.html'))) {
     const html = await readFile(join(dist, file), 'utf8');
+    assert.ok(html.includes(`<link rel="stylesheet" href="/${stylesheet}">`));
     assert.match(html, /<html lang="en">/);
     assert.match(html, /<meta name="robots" content="noindex">/);
     assert.doesNotMatch(html, /{{|Placeholder:|<script/);
@@ -89,6 +105,8 @@ test('invalid config, bad image, incomplete document and missing input preserve 
   run();
   const original = await snapshot();
   for (const [path, invalid, error] of [
+    [join(root, 'src/assets/css/main.css'), 'x'.repeat(10_001), /Invalid CSS size/],
+    [join(root, 'src/assets/css/main.css'), '', /Invalid CSS size/],
     [links, '[{}]', /slug: required/],
     [join(root, 'src/assets/images/og/og-default-final.jpg'), 'invalid', /invalid or mismatched/],
     [join(root, 'src/templates/document.html'), '{{unknown}}', /Missing template value/],
@@ -104,4 +122,119 @@ test('invalid config, bad image, incomplete document and missing input preserve 
   await rm(links);
   run(/ENOENT/);
   assert.deepEqual(await snapshot(), original);
+});
+
+test('each page has one heading, native same-tab actions in order and no footer', async t => {
+  const { dist, run, links } = await project(t);
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  raw[2].status = 'inactive';
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  for (const [file, heading, primary, status] of [
+    ['index.html', 'Welcome to Lembayu Studio.', 'Visit our website', false],
+    ['contact/index.html', "Let's get in touch.", 'Open WhatsApp', false],
+    ['web/index.html', "Let's get in touch.", 'Open WhatsApp', false],
+    ['ecommerce/index.html', 'This link is unavailable.', 'Visit our website', true],
+    ['404.html', 'Link not found.', 'Visit our website', true],
+  ]) {
+    const html = await readFile(join(dist, file), 'utf8');
+    assert.equal(html.match(/<main>/g)?.length, 1);
+    assert.equal(html.match(/<h1>/g)?.length, 1);
+    assert.ok(html.includes('<h1>' + heading + '</h1>'));
+    assert.equal(html.includes('class="status-indicator" aria-hidden="true"'), status);
+    assert.match(html, /<header>[\s\S]+<main>[\s\S]+<h1>[\s\S]+<p>[\s\S]+class="action-group"/);
+    assert.doesNotMatch(html, /<footer|<script| target=| autofocus| tabindex=/);
+    assert.match(html, /class="brand-logo" src="\/assets\/images\/lembayu-logo.svg" width="1750" height="650" alt="Lembayu Studio"/);
+    for (const icon of ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png']) {
+      assert.ok(html.includes('href="/' + icon + '"'));
+    }
+    const icons = html.match(/<svg aria-hidden="true" focusable="false"/g);
+    assert.equal(icons.length, file === 'ecommerce/index.html' ? 2 : 1);
+    assert.match(html, /class="action-primary" href="[^"]+"><svg/);
+    assert.doesNotMatch(html, /class="action-secondary" href="[^"]+"><svg/);
+    const actions = [...html.matchAll(/<a class="action-(\w+)" href="([^"]+)">(?:<svg[^>]*>[\s\S]*?<\/svg>)?([^<]+)<\/a>/g)];
+    assert.deepEqual(actions.map(m => m[1]), ['primary', 'secondary']);
+    assert.equal(actions[0][3], primary);
+    assert.notEqual(actions[0][3], actions[1][3]);
+    for (const [, , url, label] of actions) {
+      assert.equal(new URL(url).origin, label === 'Open WhatsApp' ? 'https://wa.me' : 'https://lembayu.com');
+    }
+  }
+});
+
+test('recovery uses independent general enquiry even with contact disabled', async t => {
+  const { dist, links, root, run } = await project(t);
+  const site = JSON.parse(await readFile(join(root, 'config/site.json'), 'utf8'));
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  raw[0].status = 'inactive';
+  raw[0].destination = { message: 'Disabled campaign' };
+  raw[1].destination = { phone: '60123456789', message: "A & B? #1 + 50% 👋\nLet's talk" };
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  for (const file of ['index.html', 'contact/index.html', '404.html', 'web/index.html']) {
+    const html = await readFile(join(dist, file), 'utf8');
+    const expected = file === 'web/index.html' ? raw[1].destination : site.defaults.destination;
+    const url = new URL(html.match(/href="(https:\/\/wa\.me\/[^"]+)"/)[1].replaceAll('&#39;', "'"));
+    assert.equal(url.pathname, '/' + expected.phone);
+    assert.deepEqual([...url.searchParams], [['text', expected.message]]);
+  }
+});
+
+test('changing CSS versions all four templates and removes the prior stylesheet', async t => {
+  const { root, dist, links, run, snapshot } = await project(t);
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  raw[0].status = 'inactive';
+  await writeFile(links, JSON.stringify(raw));
+  run();
+  const before = await snapshot();
+  const source = join(root, 'src/assets/css/main.css');
+  const changed = (await readFile(source, 'utf8')).padEnd(10_000, ' ');
+  await writeFile(source, changed);
+  run();
+  const after = await snapshot();
+  const name = 'assets/css/main.' + sha256(changed) + '.css';
+  assert.equal(before[name], undefined);
+  assert.deepEqual(Object.keys(after).filter(key => key.endsWith('.css')), [name]);
+  for (const file of Object.keys(after).filter(key => key.endsWith('.html'))) {
+    const html = await readFile(join(dist, file), 'utf8');
+    assert.notEqual(before[file], after[file]);
+    assert.equal(html.match(/rel="stylesheet"/g)?.length, 1);
+    assert.ok(html.includes('href="/' + name + '"'));
+  }
+});
+
+test('canonical, same-tab and fallback links follow the effective route at every status', async t => {
+  const { root, dist, links, run } = await project(t);
+  const site = JSON.parse(await readFile(join(root, 'config/site.json'), 'utf8'));
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  const general = site.defaults.destination;
+  raw.push({ ...raw[1], slug: 'test-2026', destination: {
+    phone: '60123456789', message: 'A&B? 50% + #1\n👋',
+  } });
+  for (const status of ['active', 'inactive', 'active']) {
+    for (const link of raw) link.status = status;
+    await writeFile(links, JSON.stringify(raw));
+    run();
+    for (const link of [null, ...raw, { error: true }]) {
+      const route = link?.slug ? '/' + link.slug + '/' : '/';
+      const file = link?.error ? '404.html' : route.slice(1) + 'index.html';
+      const html = await readFile(join(dist, file), 'utf8');
+      const canonical = [...html.matchAll(/<link rel="canonical" href="([^"]+)"/g)].map(m => m[1]);
+      assert.deepEqual(canonical, link?.error ? [] : ['https://go.lembayu.com' + route]);
+      assert.doesNotMatch(html, /<base\b|\starget=|\sonclick=|<script\b|http-equiv="refresh"/i);
+      const active = link?.status === 'active';
+      const expected = active ? { ...general, ...link.destination } : general;
+      const whatsapp = 'https://wa.me/' + expected.phone + '?text=' + encodeURIComponent(expected.message);
+      const hrefs = [...html.matchAll(/<a\s[^>]*href="([^"]+)"/g)].map(m => m[1].replaceAll('&#39;', "'"));
+      assert.deepEqual(hrefs, active ? [whatsapp, site.websiteUrl] : [site.websiteUrl, whatsapp]);
+    }
+  }
+});
+
+test('static hosting config keeps directory routing and the custom error page', async () => {
+  const settings = JSON.parse(await readFile(new URL('../../wrangler.jsonc', import.meta.url), 'utf8'));
+  assert.equal(settings.assets.directory, './dist');
+  assert.equal(settings.assets.html_handling, 'auto-trailing-slash');
+  assert.equal(settings.assets.not_found_handling, '404-page');
+  assert.equal(settings.main, undefined);
 });

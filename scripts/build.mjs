@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadValidatedConfig } from './validate.mjs';
-import { loadDocument, render } from './render.mjs';
+import { loadDocuments, render } from './render.mjs';
 import { writeOutput } from './output.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -11,21 +11,22 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 function pages(config) {
   return [
     {
-      file: 'index.html',
+      path: '/',
       title: config.name,
-      heading: 'Welcome to Lembayu Studio.',
+      template: 'home',
       description: 'Explore our work or get in touch with us.',
     },
     ...config.links.map(link => ({
-      file: join(link.slug, 'index.html'),
+      path: `/${link.slug}/`,
       title: link.page.title,
-      heading: link.status === 'active' ? "Let's get in touch." : 'This link is unavailable.',
+      template: link.status === 'active' ? 'link' : 'inactive',
+      destination: link.destination,
       description: link.page.description,
     })),
     {
-      file: '404.html',
+      path: null,
       title: 'Link Not Found — Lembayu Studio',
-      heading: 'Link not found.',
+      template: '404',
       description: "The link you're looking for doesn't exist. You can still visit our website or contact us on WhatsApp.",
     },
   ];
@@ -48,15 +49,42 @@ export async function build() {
     const dot = name.lastIndexOf('.');
     add(join('assets', 'og', name.slice(0, dot) + '.' + hash + name.slice(dot)), bytes);
   }
+  for (const name of ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'lembayu-logo.svg']) {
+    const target = name === 'lembayu-logo.svg' ? join('assets', 'images', name) : name;
+    add(target, await readFile(join(root, 'src/assets/images', name)));
+  }
+  const notice = join('licenses', 'LUCIDE-LICENSE.txt');
+  add(notice, await readFile(join(root, 'src', notice)));
+
+  const css = await readFile(join(root, 'src/assets/css/main.css'));
+  if (!css.toString().trim() || css.length > 10_000) throw new Error('Invalid CSS size (1–10000 bytes)');
+  const cssName = 'main.' + createHash('sha256').update(css).digest('hex') + '.css';
+  add(join('assets', 'css', cssName), css);
+  const stylesheetUrl = '/assets/css/' + cssName;
+
   const headers = await readFile(join(root, 'src', '_headers'), 'utf8');
   if (!/^\s*X-Robots-Tag:\s*noindex\s*$/im.test(headers)) throw new Error('Missing noindex header');
   add('_headers', headers);
 
-  const document = await loadDocument();
-  for (const { file, ...page } of pages(config)) {
-    const html = render(document, { language: config.language, ...page });
+  const documents = await loadDocuments();
+  for (const { path, template, destination = config.generalEnquiry, ...page } of pages(config)) {
+    // Keep public paths slash-based even when building on Windows.
+    const file = path ? join(path.slice(1), 'index.html') : '404.html';
+    const canonicalUrl = path ? new URL(path, config.baseUrl).href : null;
+    const html = render(documents.get(template), {
+      ...page,
+      stylesheetUrl,
+      canonicalUrl,
+      language: config.language,
+      name: config.name,
+      websiteUrl: config.websiteUrl,
+      whatsappUrl: `https://wa.me/${destination.phone}?text=${encodeURIComponent(destination.message)}`,
+    });
     if (!html.startsWith('<!doctype html>') || !html.includes('<meta name="robots" content="noindex">')
-        || !html.includes('<title>') || !html.includes('<h1>') || !html.trimEnd().endsWith('</html>')) {
+        || !html.includes(`<link rel="stylesheet" href="${stylesheetUrl}">`)
+        || !html.includes('<title>') || !html.includes('<header>')
+        || !html.includes('<main>') || !html.includes('<h1>')
+        || !html.includes('class="action-primary"') || !html.includes('class="action-secondary"') || !html.trimEnd().endsWith('</html>')) {
       throw new Error('Incomplete document: ' + file);
     }
     add(file, html);
