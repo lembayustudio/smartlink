@@ -53,9 +53,10 @@ test('Chrome navigation with intercepted destinations', {
     const scripts = [];
     let mode;
     // Fulfil every request inside Chrome, including WhatsApp and the studio website.
-    const tab = await openTab(t, chrome, join(root, 'profile'), url => {
+    const tab = await openTab(t, chrome, join(root, 'profile'), (url, type) => {
       const request = new URL(url);
       if (request.origin !== origin) {
+        if (type !== 'Document') return response('', 'text/plain', 404);
         attempts.push(url);
         if (mode === 'blocked') return { responseCode: 204 };
         return response('<title>Intercepted</title>');
@@ -77,7 +78,7 @@ test('Chrome navigation with intercepted destinations', {
           });
           return result.value === true;
         } catch (error) {
-          if (/context was destroyed|Cannot find context|Not attached to an active page/i.test(error.message)) return false;
+          if (/target navigated or closed|context was destroyed|Cannot find context|Not attached to an active page/i.test(error.message)) return false;
           throw error;
         }
       });
@@ -118,6 +119,7 @@ test('Chrome navigation with intercepted destinations', {
         assert.deepEqual(attempts, [active]);
       });
     }
+    mode = 'manual';
     for (const route of ['/', '/contact/', '/missing/']) {
       await t.test(route + ' stays put and offers website and general enquiry', async () => {
         for (const [action, expected] of [['primary', new URL(site.websiteUrl).href], ['secondary', general]]) {
