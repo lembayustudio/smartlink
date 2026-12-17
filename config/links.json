@@ -1,1 +1,44 @@
-[]
+[
+  {
+    "slug": "contact",
+    "status": "active",
+    "page": {
+      "title": "Contact — Lembayu Studio",
+      "description": "Continue to WhatsApp to start a conversation with us."
+    },
+    "og": {
+      "title": "Contact Lembayu Studio",
+      "description": "Let's connect. Get in touch with us on WhatsApp."
+    }
+  },
+  {
+    "slug": "web",
+    "status": "active",
+    "page": {
+      "title": "Web Development — Lembayu Studio",
+      "description": "Continue to WhatsApp to start a conversation with us."
+    },
+    "og": {
+      "title": "Website Development | Lembayu Studio",
+      "description": "Let's discuss your business website project on WhatsApp."
+    },
+    "destination": {
+      "message": "Hi Lembayu Studio, saya berminat nak buat website. Boleh saya tahu lebih lanjut tentang pakej dan harga?"
+    }
+  },
+  {
+    "slug": "ecommerce",
+    "status": "active",
+    "page": {
+      "title": "E-commerce Development — Lembayu Studio",
+      "description": "Continue to WhatsApp to start a conversation with us."
+    },
+    "og": {
+      "title": "E-commerce Development | Lembayu Studio",
+      "description": "Let's discuss your online store project on WhatsApp."
+    },
+    "destination": {
+      "message": "Hi Lembayu Studio, saya berminat nak buat website e-commerce. Boleh saya tahu lebih lanjut tentang pakej dan harga?"
+    }
+  }
+]
