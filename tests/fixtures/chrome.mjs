@@ -92,3 +92,26 @@ export async function click(tab, selector) {
     });
   }
 }
+
+export function response(body, type = 'text/html', responseCode = 200) {
+  return {
+    responseCode, body: Buffer.from(body).toString('base64'),
+    responseHeaders: [{ name: 'Content-Type', value: type + '; charset=utf-8' }],
+  };
+}
+
+export async function waitForPage(tab, url) {
+  // A cross-origin commit briefly detaches the old renderer. Wait for the
+  // new document before reading browser history or dispatching input.
+  await until('loaded ' + new URL(url).pathname, async () => {
+    try {
+      const { result } = await tab('Runtime.evaluate', {
+        expression: 'document.readyState === "complete" && location.href === ' + JSON.stringify(url),
+      });
+      return result.value === true;
+    } catch (error) {
+      if (/target navigated or closed|context was destroyed|Cannot find context|Not attached to an active page/i.test(error.message)) return false;
+      throw error;
+    }
+  });
+}

@@ -563,3 +563,42 @@ test('private and stale files cannot be included even in a proposed build manife
   files.delete('404.html');
   assert.throws(() => checkOutput(files, inputs), /Missing public files/);
 });
+
+test('native actions must be unique, inside main and match both validated destinations', async t => {
+  const { root, run, snapshot } = await project(t);
+  const dir = join(root, 'src/templates/partials');
+  run();
+  const previous = await snapshot();
+  for (const [file, change] of [
+    ['contact-actions', s => '<a class="action-primary" href="https://wa.me/123?text=Test">Extra</a>' + s],
+    ['contact-actions', s => s.replace('{{websiteUrl}}', '{{whatsappUrl}}')],
+    ['website-actions', s => s.replace('{{whatsappUrl}}', '{{websiteUrl}}')],
+    ['website-actions', s => '<!--' + s + '-->'],
+    ['website-actions', s => s.replace('class="action-primary"', 'target="_blank" class="action-primary"')],
+  ]) {
+    const path = join(dir, file + '.html');
+    const source = await readFile(path, 'utf8');
+    await writeFile(path, change(source));
+    run(/Invalid native actions/);
+    assert.deepEqual(await snapshot(), previous);
+    await writeFile(path, source);
+  }
+});
+
+test('noindex must be effective in the head and the global header block', async t => {
+  const { root, run, snapshot } = await project(t);
+  run();
+  const previous = await snapshot();
+  const head = join(root, 'src/templates/partials/head.html');
+  const original = await readFile(head, 'utf8');
+  const robots = '<meta name="robots" content="noindex">';
+  for (const replacement of ['<!--' + robots + '-->', robots + '<meta name="robots" content="index">']) {
+    await writeFile(head, original.replace(robots, replacement));
+    run(/Invalid metadata/);
+    assert.deepEqual(await snapshot(), previous);
+  }
+  await writeFile(head, original);
+  await writeFile(join(root, 'src/_headers'), '/*\n  X-Content-Type-Options: nosniff\n/web/\n  X-Robots-Tag: noindex\n');
+  run(/Missing noindex header/);
+  assert.deepEqual(await snapshot(), previous);
+});

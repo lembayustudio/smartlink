@@ -5,18 +5,11 @@ import { cp, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { click, openTab, until } from '../fixtures/chrome.mjs';
+import { click, openTab, response, until, waitForPage } from '../fixtures/chrome.mjs';
 import { fixtureConfig } from '../fixtures/config.mjs';
 
 const chrome = process.env.CHROME_BIN || (process.env.GITHUB_ACTIONS === 'true' && 'google-chrome');
 const origin = 'https://smartlink.test';
-
-function response(body, type = 'text/html', responseCode = 200) {
-  return {
-    responseCode, body: Buffer.from(body).toString('base64'),
-    responseHeaders: [{ name: 'Content-Type', value: type + '; charset=utf-8' }],
-  };
-}
 
 test('Chrome navigation with intercepted destinations', {
   skip: chrome ? false : 'Set CHROME_BIN locally. Required in GitHub Actions.',
@@ -83,38 +76,23 @@ test('Chrome navigation with intercepted destinations', {
       return routes.get(request.pathname) || response('', 'text/plain', 404);
     });
     const history = () => tab('Page.getNavigationHistory');
-    async function at(url) {
-      // A cross-origin commit briefly detaches the old renderer. Wait for the
-      // new document before reading browser history or dispatching input.
-      await until('loaded ' + new URL(url).pathname, async () => {
-        try {
-          const { result } = await tab('Runtime.evaluate', {
-            expression: 'document.readyState === "complete" && location.href === ' + JSON.stringify(url),
-          });
-          return result.value === true;
-        } catch (error) {
-          if (/target navigated or closed|context was destroyed|Cannot find context|Not attached to an active page/i.test(error.message)) return false;
-          throw error;
-        }
-      });
-    }
     async function visit(route) {
       attempts.length = scripts.length = 0;
       const url = origin + route;
       const navigation = await tab('Page.navigate', { url });
       assert.equal(navigation.errorText, undefined);
-      await at(url);
+      await waitForPage(tab, url);
     }
 
     await t.test('one automatic replacement ignores URL input and Back returns to the source', async () => {
       await visit('/start');
       await click(tab, '#start');
-      await at(active);
+      await waitForPage(tab, active);
       const { entries, currentIndex } = await history();
       const prior = entries[currentIndex - 1];
       assert.equal(prior.url, origin + '/start');
       await tab('Page.navigateToHistoryEntry', { entryId: prior.id });
-      await at(prior.url);
+      await waitForPage(tab, prior.url);
       assert.deepEqual(attempts, [active]);
       assert.equal(scripts.length, 1);
     });
@@ -130,7 +108,7 @@ test('Chrome navigation with intercepted destinations', {
         attempts.length = 0;
         mode = 'manual';
         await click(tab, 'main a.action-primary');
-        await at(active);
+        await waitForPage(tab, active);
         assert.deepEqual(attempts, [active]);
       });
     }
@@ -142,7 +120,7 @@ test('Chrome navigation with intercepted destinations', {
           assert.deepEqual(scripts, []);
           assert.deepEqual(attempts, []);
           await click(tab, 'main a.action-' + action);
-          await at(expected);
+          await waitForPage(tab, expected);
           assert.deepEqual(attempts, [expected]);
         }
       });

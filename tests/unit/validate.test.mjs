@@ -1,3 +1,4 @@
+import { deflateSync } from 'node:zlib';
 import { fixtureConfig } from '../fixtures/config.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -5,7 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { makePng } from '../fixtures/png.mjs';
+import { chunk, makePng } from '../fixtures/png.mjs';
 import { loadConfig, resolveConfig } from '../../scripts/config.mjs';
 import { loadValidatedConfig, validateConfig, validateResolved } from '../../scripts/validate.mjs';
 
@@ -177,4 +178,32 @@ test('a symlink cannot supply a referenced image', async t => {
   await symlink(new URL('og-default-final.jpg', approved), join(dir, 'alias.jpg'));
   raw.site.defaults.og.image = 'alias.jpg';
   assert.match((await validateConfig(raw, dir)).errors[0], /symlinks/);
+});
+
+test('dormant OG artwork needs valid compressed PNG rows and JPEG scan headers', async t => {
+  const check = await imageFixture(t);
+  const png = makePng();
+  const header = png.subarray(16, 29);
+  const card = data => Buffer.concat([
+    png.subarray(0, 8), chunk('IHDR', header), chunk('IDAT', data.subarray(0, 5)),
+    chunk('IDAT', data.subarray(5)), chunk('IEND', Buffer.alloc(0)),
+  ]);
+  const bytes = (1200 * 3 + 1) * 630;
+  const rows = Buffer.alloc(bytes);
+  assert.deepEqual((await check(card(deflateSync(rows)))).errors, []);
+  rows[3601] = 5;
+  for (const data of [Buffer.from('not zlib'), deflateSync(rows), deflateSync(Buffer.alloc(bytes - 1)),
+    deflateSync(Buffer.alloc(bytes + 1))]) {
+    assert.match((await check(card(data))).errors[0], /invalid or mismatched/);
+  }
+  // 16-bit RGBA with 1,182 filter bytes across seven Adam7 passes.
+  header[8] = 16;
+  header[9] = 6;
+  header[12] = 1;
+  assert.deepEqual((await check(card(deflateSync(Buffer.alloc(1200 * 630 * 8 + 1182))))).errors, []);
+  const jpeg = await readFile(new URL('og-default-final.jpg', approved));
+  const scan = jpeg.indexOf(Buffer.from([0xff, 0xda]));
+  assert.ok(scan > 0);
+  jpeg[scan + 4] = 0;
+  assert.match((await check(jpeg, 'sample.jpg')).errors[0], /invalid or mismatched/);
 });

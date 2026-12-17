@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { crc32 } from 'node:zlib';
+import { crc32, inflateSync } from 'node:zlib';
 
 const defaultDir = fileURLToPath(new URL('../src/assets/images/og/', import.meta.url));
 const signature = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -23,10 +23,35 @@ function dimensions(width, height) {
   }
 }
 
-// Check container structure and frame dimensions, not colour fidelity or visual quality.
+// Check the compressed scanlines as well as their chunk CRCs. Bound inflation
+// to the declared RGB/RGBA layout, including one filter byte per row.
+function validScanlines(chunks, pixelBytes, interlaced) {
+  // Adam7 pass origins and strides. Frame size is already fixed at 1200x630.
+  const passes = interlaced ? [
+    [0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4],
+    [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2],
+  ] : [[0, 0, 1, 1]];
+  const rows = [];
+  let size = 0;
+  for (const [x, y, dx, dy] of passes) {
+    const stride = 1 + Math.ceil((ogWidth - x) / dx) * pixelBytes;
+    for (let row = y; row < ogHeight; row += dy) {
+      rows.push(size);
+      size += stride;
+    }
+  }
+  try {
+    const data = inflateSync(Buffer.concat(chunks), { maxOutputLength: size });
+    return data.length === size && rows.every(offset => data[offset] <= 4);
+  } catch {
+    return false;
+  }
+}
+
 function png(bytes) {
   if (!bytes.subarray(0, 8).equals(signature)) return false;
-  let hasData = false;
+  const chunks = [];
+  let pixelBytes, interlaced;
   for (let pos = 8; pos + 12 <= bytes.length;) {
     const size = bytes.readUInt32BE(pos);
     const type = bytes.toString('latin1', pos + 4, pos + 8);
@@ -38,10 +63,18 @@ function png(bytes) {
     if (type === 'IHDR') {
       if (pos !== 8 || size !== 13) return false;
       dimensions(bytes.readUInt32BE(pos + 8), bytes.readUInt32BE(pos + 12));
-      if (![2, 6].includes(bytes[pos + 17])) throw new Error('expected RGB PNG');
+      const depth = bytes[pos + 16];
+      const color = bytes[pos + 17];
+      if (![2, 6].includes(color)) throw new Error('expected RGB PNG');
+      if (![8, 16].includes(depth) || bytes[pos + 18] || bytes[pos + 19] || bytes[pos + 20] > 1) return false;
+      pixelBytes = (color === 2 ? 3 : 4) * depth / 8;
+      interlaced = bytes[pos + 20] === 1;
     }
-    if (type === 'IDAT' && size > 0) hasData = true;
-    if (type === 'IEND') return hasData && size === 0 && end + 4 === bytes.length;
+    if (type === 'IDAT' && size > 0) chunks.push(bytes.subarray(pos + 8, end));
+    if (type === 'IEND') {
+      return size === 0 && end + 4 === bytes.length && chunks.length > 0
+        && validScanlines(chunks, pixelBytes, interlaced);
+    }
     pos = end + 4;
   }
   return false;
@@ -65,9 +98,11 @@ function jpeg(bytes) {
       dimensions(bytes.readUInt16BE(pos + 5), bytes.readUInt16BE(pos + 3));
       frame = true;
     }
+    const segment = pos;
     pos += length;
     if (marker !== 0xda) continue;
-    if (!frame || length < 8) return false;
+    const components = bytes[segment + 2];
+    if (!frame || components < 1 || components > 3 || length !== 6 + 2 * components) return false;
     // Scan data may contain stuffed FF bytes and restart markers.
     const start = pos;
     while (pos < bytes.length) {
