@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFile, cp, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
@@ -49,6 +50,10 @@ test('build is byte-stable, excludes private inputs and versions approved images
   const stylesheet = 'assets/css/main.' + cssHash + '.css';
   assert.equal(first[stylesheet], cssHash);
   expected.push(stylesheet);
+  const scriptHash = sha256(await readFile(join(root, 'src/assets/js/redirect.js')));
+  const script = 'assets/js/redirect.' + scriptHash + '.js';
+  assert.equal(first[script], scriptHash);
+  expected.push(script);
   const approvedAssets = {
     "assets/images/lembayu-logo.svg": "05432d5fbe1550438ee90e2d3bd8a49b25c5e47180d3b987ba292bcf0505451b",
     "licenses/LUCIDE-LICENSE.txt": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
@@ -73,7 +78,9 @@ test('build is byte-stable, excludes private inputs and versions approved images
     assert.ok(html.includes(`<link rel="stylesheet" href="/${stylesheet}">`));
     assert.match(html, /<html lang="en">/);
     assert.match(html, /<meta name="robots" content="noindex">/);
-    assert.doesNotMatch(html, /{{|Placeholder:|<script/);
+    assert.doesNotMatch(html, /{{|Placeholder:/);
+    const tags = html.match(/<script\b[^>]*><\/script>/gi) || [];
+    assert.deepEqual(tags, file.includes('/') ? [`<script defer src="/${script}"></script>`] : []);
   }
   await writeFile(join(dist, 'stale.html'), 'stale');
   run();
@@ -146,7 +153,7 @@ test('each page has one heading, native same-tab actions in order and no footer'
     assert.ok(html.includes('<h1>' + heading + '</h1>'));
     assert.equal(html.includes('class="status-indicator" aria-hidden="true"'), status);
     assert.match(html, /<header>[\s\S]+<main>[\s\S]+<h1>[\s\S]+<p>[\s\S]+class="action-group"/);
-    assert.doesNotMatch(html, /<footer|<script| target=| autofocus| tabindex=/);
+    assert.doesNotMatch(html, /<footer| target=| autofocus| tabindex=/);
     assert.match(html, /class="brand-logo" src="\/assets\/images\/lembayu-logo.svg" width="1750" height="650" alt="Lembayu Studio"/);
     for (const icon of ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png']) {
       assert.ok(html.includes('href="/' + icon + '"'));
@@ -224,8 +231,9 @@ test('canonical, same-tab and fallback links follow the effective route at every
       const html = await readFile(join(dist, file), 'utf8');
       const canonical = [...html.matchAll(/<link rel="canonical" href="([^"]+)"/g)].map(m => m[1]);
       assert.deepEqual(canonical, link?.error ? [] : ['https://go.lembayu.com' + route]);
-      assert.doesNotMatch(html, /<base\b|\starget=|\sonclick=|<script\b|http-equiv="refresh"/i);
+      assert.doesNotMatch(html, /<base\b|\starget=|\sonclick=|http-equiv="refresh"/i);
       const active = link?.status === 'active';
+      assert.equal(html.match(/<script\b/gi)?.length || 0, active ? 1 : 0);
       const expected = active ? { ...general, ...link.destination } : general;
       const whatsapp = 'https://wa.me/' + expected.phone + '?text=' + encodeURIComponent(expected.message);
       const hrefs = [...html.matchAll(/<a\s[^>]*href="([^"]+)"/g)].map(m => m[1].replaceAll('&#39;', "'"));
@@ -260,6 +268,17 @@ test('real inventory builds with the configured canonical URLs and effective des
     assert.deepEqual([...url.searchParams], [['text', target.message]]);
     assert.ok(html.includes(`href="https://go.lembayu.com/${item.slug}/"`));
     assert.equal(html.includes('<h1>This link is unavailable.</h1>'), !active);
+    const script = html.match(/<script defer src="(\/assets\/js\/redirect\.[a-f0-9]{64}\.js)"><\/script>/);
+    assert.equal(Boolean(script), active);
+    if (active) {
+      const href = html.match(/<a class="action-primary" href="([^"]+)"/)[1].replaceAll('&#39;', "'");
+      const calls = [];
+      runInNewContext(await readFile(join(dist, script[1]), 'utf8'), {
+        document: { querySelector: () => ({ getAttribute: () => href }) },
+        window: { location: { replace: value => calls.push(value) } },
+      });
+      assert.deepEqual(calls, ['https://wa.me/' + target.phone + '?text=' + encodeURIComponent(target.message)]);
+    }
   }
 });
 
@@ -276,7 +295,7 @@ test('a valid inventory can be reordered, extended or entirely inactive', async 
   for (const item of items) item.status = 'inactive';
   await writeFile(links, JSON.stringify(items));
   run();
-  assert.deepEqual(Object.keys(await snapshot()).sort(), Object.keys(initial).sort());
+  assert.deepEqual(Object.keys(await snapshot()).sort(), Object.keys(initial).filter(file => !file.endsWith('.js')).sort());
   for (const item of items) {
     assert.match(await readFile(join(dist, item.slug, 'index.html'), 'utf8'), /This link is unavailable/);
   }

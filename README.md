@@ -22,5 +22,7 @@ artwork, put a 1200×630 JPEG or PNG in `src/assets/images/og/` and set both
 less, with a hard limit of 1 MB. Inactive links use the shared inactive
 preview. Their overrides are still validated and restored on reactivation.
 
-Navigation uses native links. Automatic redirection and live social preview
-testing are pending. Do not deploy this output.
+Only active links load the deferred, versioned redirect script. It attempts
+one same-tab navigation using the WhatsApp button's URL. Both native links
+remain usable if the script fails or navigation is blocked. Root, inactive
+and 404 pages use no JavaScript. Live verification is pending. Do not deploy.
