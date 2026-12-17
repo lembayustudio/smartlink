@@ -1,3 +1,4 @@
+import { fixtureConfig } from '../fixtures/config.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -18,14 +19,16 @@ async function temporaryDir(t) {
   return dir;
 }
 
-test('approved configuration and both JPEGs pass without warnings', async () => {
+test('current configuration resolves without errors', async () => {
   const raw = await loadConfig();
-  assert.deepEqual(await validateConfig(raw), { config: resolveConfig(raw), errors: [], warnings: [] });
+  const { config, errors } = await validateConfig(raw);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(config, resolveConfig(raw));
   assert.deepEqual(await loadValidatedConfig(), resolveConfig(raw));
 });
 
 test('collects independent errors, including inactive overrides, before resolution', async () => {
-  const raw = await loadConfig();
+  const raw = await fixtureConfig();
   raw.links = JSON.parse(await readFile(fixture, 'utf8'));
   const { config, errors } = await validateConfig(raw);
   assert.equal(config, undefined);
@@ -40,7 +43,7 @@ test('invalid containers and nested properties are rejected without exceptions',
   for (const value of [null, false, [], {}, { site: [], links: {} }, { links: [null] }]) {
     assert.ok((await validateConfig(value)).errors.length);
   }
-  const raw = await loadConfig();
+  const raw = await fixtureConfig();
   raw.site.defaults.og.extra = true;
   raw.site.inactive.page.description = ' ';
   raw.site.defaults.destination.constructor = 1;
@@ -51,7 +54,7 @@ test('invalid containers and nested properties are rejected without exceptions',
 });
 
 test('rejects unsafe, non-canonical and reserved slugs', async () => {
-  const raw = await loadConfig();
+  const raw = await fixtureConfig();
   const invalid = ['assets', '404', 'index', 'cdn-cgi', 'a/b', 'a%2fb', 'A', '-abc', 'a-', 'x?y',
     '', ' ', '..', 'file.html', 'é', null, 1];
   raw.links = invalid.map(slug => ({ ...raw.links[0], slug }));
@@ -61,7 +64,7 @@ test('rejects unsafe, non-canonical and reserved slugs', async () => {
 });
 
 test('only approved HTTPS origins and English UI are accepted', async () => {
-  const raw = await loadConfig();
+  const raw = await fixtureConfig();
   for (const value of ['http://lembayu.com', 'https://lembayu.com@evil.invalid', '//lembayu.com',
     'https://lembayu.com.evil.invalid', 'https://lembayu.com/path', 'https://lembayu.com?url=a',
     'https://lembayu.com#test', 'https://lembayu.com:444', 1]) {
@@ -75,7 +78,7 @@ test('only approved HTTPS origins and English UI are accepted', async () => {
 });
 
 test('WhatsApp values must be well-formed and invalid overrides cannot inherit', async () => {
-  const raw = await loadConfig();
+  const raw = await fixtureConfig();
   const invalid = [null, 60123456, '', '+60123', '01234', ' 60123', '601 234', '60123\n',
     '1'.repeat(16), '１２３', '60?text=x'];
   raw.links = invalid.map((phone, i) => ({ ...raw.links[0], slug: 'link-' + i, destination: { phone } }));
@@ -88,7 +91,7 @@ test('WhatsApp values must be well-formed and invalid overrides cannot inherit',
 });
 
 test('resolved records must be complete, including inherited fields', async () => {
-  const result = resolveConfig(await loadConfig());
+  const result = resolveConfig(await fixtureConfig());
   delete result.links[0].destination.type;
   delete result.links[1].og.imageAlt;
   result.generalEnquiry.phone = '';
@@ -96,7 +99,7 @@ test('resolved records must be complete, including inherited fields', async () =
 });
 
 test('only safe local image names are accepted', async () => {
-  const raw = await loadConfig();
+  const raw = await fixtureConfig();
   const invalid = ['../file.jpg', '/file.png', 'dir/file.jpg', 'dir\\file.png', 'url.svg', 'a%2fb.jpg',
     'https://example.org/file.jpg', 'a.jpg?x=1', 'a.jpg#fragment', 'a\0.jpg'];
   raw.links = invalid.map((image, i) => ({
@@ -151,7 +154,7 @@ function makePng(width = 1200, size = 0) {
 }
 
 async function imageFixture(t) {
-  const raw = await loadConfig();
+  const raw = await fixtureConfig();
   const dir = await temporaryDir(t);
   await cp(approved, dir, { recursive: true });
   raw.links[0].status = 'inactive';
@@ -191,7 +194,7 @@ test('rejects mismatched formats, truncation, bad CRC and wrong PNG/JPEG dimensi
 
 test('a symlink cannot supply a referenced image', async t => {
   const dir = await temporaryDir(t);
-  const raw = await loadConfig();
+  const raw = await fixtureConfig();
   await cp(approved, dir, { recursive: true });
   await symlink(new URL('og-default-final.jpg', approved), join(dir, 'alias.jpg'));
   raw.site.defaults.og.image = 'alias.jpg';

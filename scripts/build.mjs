@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readSource } from './source.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadValidatedConfig } from './validate.mjs';
@@ -51,18 +51,20 @@ export async function build() {
   }
   for (const name of ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'lembayu-logo.svg']) {
     const target = name === 'lembayu-logo.svg' ? join('assets', 'images', name) : name;
-    add(target, await readFile(join(root, 'src/assets/images', name)));
+    const bytes = await readSource(join(root, 'src/assets/images', name));
+    if (name === 'lembayu-logo.svg' && bytes.length > 15_000) throw new Error('Logo exceeds 15000 bytes');
+    add(target, bytes);
   }
   const notice = join('licenses', 'LUCIDE-LICENSE.txt');
-  add(notice, await readFile(join(root, 'src', notice)));
+  add(notice, await readSource(join(root, 'src', notice)));
 
-  const css = await readFile(join(root, 'src/assets/css/main.css'));
+  const css = await readSource(join(root, 'src/assets/css/main.css'));
   if (!css.toString().trim() || css.length > 10_000) throw new Error('Invalid CSS size (1–10000 bytes)');
   const cssName = 'main.' + createHash('sha256').update(css).digest('hex') + '.css';
   add(join('assets', 'css', cssName), css);
   const stylesheetUrl = '/assets/css/' + cssName;
 
-  const headers = await readFile(join(root, 'src', '_headers'), 'utf8');
+  const headers = await readSource(join(root, 'src', '_headers'), 'utf8');
   if (!/^\s*X-Robots-Tag:\s*noindex\s*$/im.test(headers)) throw new Error('Missing noindex header');
   add('_headers', headers);
 
@@ -87,6 +89,8 @@ export async function build() {
         || !html.includes('class="action-primary"') || !html.includes('class="action-secondary"') || !html.trimEnd().endsWith('</html>')) {
       throw new Error('Incomplete document: ' + file);
     }
+    // Measure after URL encoding and HTML escaping, before replacing dist.
+    if (Buffer.byteLength(html) > 10_000) throw new Error(file + ' exceeds 10000 HTML bytes');
     add(file, html);
   }
   await writeOutput(root, files);

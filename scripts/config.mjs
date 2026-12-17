@@ -1,7 +1,7 @@
-import { readFile } from 'node:fs/promises';
+import { readSource } from './source.mjs';
 
 async function readJson(url) {
-  const text = await readFile(url, 'utf8');
+  const text = await readSource(url, 'utf8');
   try {
     return JSON.parse(text);
   } catch (cause) {

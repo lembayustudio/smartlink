@@ -1,14 +1,15 @@
+import { fixtureLinks } from '../fixtures/config.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-async function project(t) {
+async function project(t, { production = false } = {}) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'build-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const dir of ['config', 'src', 'scripts']) {
@@ -16,6 +17,7 @@ async function project(t) {
   }
   const dist = join(root, 'dist');
   const links = join(root, 'config', 'links.json');
+  if (!production) await copyFile(fixtureLinks, links);
   function run(failure) {
     const result = spawnSync(process.execPath, [join(root, 'scripts/build.mjs')], {
       cwd: tmpdir(), encoding: 'utf8',
@@ -237,4 +239,77 @@ test('static hosting config keeps directory routing and the custom error page', 
   assert.equal(settings.assets.html_handling, 'auto-trailing-slash');
   assert.equal(settings.assets.not_found_handling, '404-page');
   assert.equal(settings.main, undefined);
+});
+
+test('real inventory builds with the configured canonical URLs and effective destinations', async t => {
+  const { root, dist, links, run, snapshot } = await project(t, { production: true });
+  const site = JSON.parse(await readFile(join(root, 'config/site.json'), 'utf8'));
+  const inventory = JSON.parse(await readFile(links, 'utf8'));
+  run();
+  const outputs = await snapshot();
+  const routes = inventory.map(item => item.slug + '/index.html');
+  assert.deepEqual(Object.keys(outputs).filter(name => name.endsWith('.html')).sort(),
+    ['404.html', 'index.html', ...routes].sort());
+  for (const item of inventory) {
+    const html = await readFile(join(dist, item.slug, 'index.html'), 'utf8');
+    const active = item.status === 'active';
+    const target = { ...site.defaults.destination, ...(active ? item.destination : {}) };
+    const url = new URL(html.match(/href="(https:\/\/wa\.me\/[^"]+)"/)[1].replaceAll('&#39;', "'"));
+    assert.equal(url.pathname, '/' + target.phone);
+    assert.deepEqual([...url.searchParams], [['text', target.message]]);
+    assert.ok(html.includes(`href="https://go.lembayu.com/${item.slug}/"`));
+    assert.equal(html.includes('<h1>This link is unavailable.</h1>'), !active);
+  }
+});
+
+test('a valid inventory can be reordered, extended or entirely inactive', async t => {
+  const { links, run, snapshot, dist } = await project(t);
+  const items = JSON.parse(await readFile(links, 'utf8'));
+  items.push({ ...items[0], slug: 'offer-4' });
+  await writeFile(links, JSON.stringify(items));
+  run();
+  const initial = await snapshot();
+  await writeFile(links, JSON.stringify(items.reverse()));
+  run();
+  assert.deepEqual(await snapshot(), initial);
+  for (const item of items) item.status = 'inactive';
+  await writeFile(links, JSON.stringify(items));
+  run();
+  assert.deepEqual(Object.keys(await snapshot()).sort(), Object.keys(initial).sort());
+  for (const item of items) {
+    assert.match(await readFile(join(dist, item.slug, 'index.html'), 'utf8'), /This link is unavailable/);
+  }
+});
+
+test('encoded HTML and logo byte budgets block promotion without losing dist', async t => {
+  const { root, links, run, snapshot } = await project(t);
+  const raw = JSON.parse(await readFile(links, 'utf8'));
+  run();
+  const previous = await snapshot();
+  const logo = join(root, 'src/assets/images/lembayu-logo.svg');
+  const original = await readFile(logo);
+  await writeFile(logo, Buffer.alloc(15_001, 32));
+  run(/Logo exceeds 15000 bytes/);
+  assert.deepEqual(await snapshot(), previous);
+  await writeFile(logo, original);
+  raw[0].destination = { message: '👋'.repeat(900) };
+  await writeFile(links, JSON.stringify(raw));
+  run(/exceeds 10000 HTML bytes/);
+  assert.deepEqual(await snapshot(), previous);
+});
+
+test('linked non-OG inputs cannot be copied into a build', async t => {
+  const { root, run, snapshot } = await project(t);
+  run();
+  const previous = await snapshot();
+  for (const file of ['assets/images/favicon.ico', 'templates/home.html', 'assets/css/main.css']) {
+    const path = join(root, 'src', file);
+    const bytes = await readFile(path);
+    await rm(path);
+    await symlink(join(root, 'config/site.json'), path);
+    run(/regular local source without symlinks/);
+    assert.deepEqual(await snapshot(), previous);
+    await rm(path);
+    await writeFile(path, bytes);
+  }
 });
