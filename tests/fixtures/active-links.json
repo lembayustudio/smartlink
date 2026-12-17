@@ -1,0 +1,20 @@
+[
+  {
+    "slug": "contact",
+    "status": "active",
+    "page": { "title": "Contact", "description": "General enquiry" },
+    "og": { "title": "Contact" }
+  },
+  {
+    "slug": "web",
+    "status": "active",
+    "page": { "title": "Web", "description": "Website enquiry" },
+    "destination": { "message": "Test web enquiry" }
+  },
+  {
+    "slug": "ecommerce",
+    "status": "active",
+    "page": { "title": "Store", "description": "Store enquiry" },
+    "destination": { "message": "Test store enquiry" }
+  }
+]

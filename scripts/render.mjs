@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readSource } from './source.mjs';
 
 const entities = {
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -21,7 +21,7 @@ export function render(source, values) {
 // Template paths are fixed at build time, never selected by public input.
 export async function loadDocuments() {
   const directory = new URL('../src/templates/', import.meta.url);
-  const read = async name => (await readFile(new URL(name + '.html', directory), 'utf8')).trimEnd();
+  const read = async name => (await readSource(new URL(name + '.html', directory), 'utf8')).trimEnd();
   const shell = await read('document');
   const partials = {
     head: await read('partials/head'),
