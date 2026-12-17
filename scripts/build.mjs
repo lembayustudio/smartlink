@@ -3,21 +3,42 @@ import { readSource } from './source.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadValidatedConfig } from './validate.mjs';
+import { mapOgAssets } from './images.mjs';
 import { loadDocuments, render } from './render.mjs';
 import { writeOutput } from './output.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-function pages(config) {
+export function resolvePages(config, assets) {
+  // Inheritance and inactive overrides have already been resolved and validated.
+  function metadata(path, og) {
+    const image = assets.get(og.image);
+    if (!image) throw new Error(`Missing OG asset for ${path}: ${og.image}`);
+    const canonicalUrl = new URL(path, config.baseUrl).href;
+    return {
+      path, canonicalUrl,
+      ogTitle: og.title,
+      ogDescription: og.description,
+      ogType: 'website',
+      ogSiteName: config.name,
+      ogUrl: canonicalUrl,
+      ogImage: image.url,
+      ogImageWidth: image.width,
+      ogImageHeight: image.height,
+      ogImageType: image.type,
+      ogImageAlt: og.imageAlt,
+    };
+  }
+
   return [
     {
-      path: '/',
+      ...metadata('/', config.homeOg),
       title: config.name,
       template: 'home',
       description: 'Explore our work or get in touch with us.',
     },
     ...config.links.map(link => ({
-      path: `/${link.slug}/`,
+      ...metadata(`/${link.slug}/`, link.og),
       title: link.page.title,
       template: link.status === 'active' ? 'link' : 'inactive',
       destination: link.destination,
@@ -25,6 +46,7 @@ function pages(config) {
     })),
     {
       path: null,
+      canonicalUrl: null,
       title: 'Link Not Found — Lembayu Studio',
       template: '404',
       description: "The link you're looking for doesn't exist. You can still visit our website or contact us on WhatsApp.",
@@ -44,11 +66,8 @@ export async function build() {
   }
 
   // Explicit inputs only. Do not recursively publish src, config or private artwork.
-  for (const [name, bytes] of images) {
-    const hash = createHash('sha256').update(bytes).digest('hex');
-    const dot = name.lastIndexOf('.');
-    add(join('assets', 'og', name.slice(0, dot) + '.' + hash + name.slice(dot)), bytes);
-  }
+  const assets = mapOgAssets(images, config.baseUrl);
+  for (const { path, bytes } of assets.values()) add(join(path), bytes);
   for (const name of ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'lembayu-logo.svg']) {
     const target = name === 'lembayu-logo.svg' ? join('assets', 'images', name) : name;
     const bytes = await readSource(join(root, 'src/assets/images', name));
@@ -69,14 +88,12 @@ export async function build() {
   add('_headers', headers);
 
   const documents = await loadDocuments();
-  for (const { path, template, destination = config.generalEnquiry, ...page } of pages(config)) {
+  for (const { path, template, destination = config.generalEnquiry, ...page } of resolvePages(config, assets)) {
     // Keep public paths slash-based even when building on Windows.
     const file = path ? join(path.slice(1), 'index.html') : '404.html';
-    const canonicalUrl = path ? new URL(path, config.baseUrl).href : null;
     const html = render(documents.get(template), {
       ...page,
       stylesheetUrl,
-      canonicalUrl,
       language: config.language,
       name: config.name,
       websiteUrl: config.websiteUrl,
