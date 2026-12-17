@@ -1,0 +1,84 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+
+// A private DevTools pipe keeps the test browser off the network and needs no driver.
+export async function openTab(t, executable, profile, respond) {
+  const child = spawn(executable, [
+    '--headless', '--no-first-run', '--disable-background-networking',
+    '--host-resolver-rules=MAP * ~NOTFOUND', '--remote-debugging-pipe',
+    '--user-data-dir=' + profile, 'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  const pending = new Map();
+  let id = 0;
+  let buffered = '';
+  let failure;
+  function fail(error) {
+    failure = error;
+    for (const item of pending.values()) item.reject(error);
+    pending.clear();
+  }
+  child.on('error', fail);
+  child.stdio[3].on('error', fail);
+  child.on('exit', code => fail(new Error('Chrome exited: ' + code)));
+  function send(method, params = {}, sessionId) {
+    if (failure) return Promise.reject(failure);
+    return new Promise((resolve, reject) => {
+      pending.set(++id, { resolve, reject });
+      child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
+    });
+  }
+  child.stdio[4].setEncoding('utf8').on('data', data => {
+    const messages = (buffered + data).split('\0');
+    buffered = messages.pop();
+    for (const raw of messages) {
+      const message = JSON.parse(raw);
+      if (message.method === 'Fetch.requestPaused') {
+        const { requestId, request } = message.params;
+        send('Fetch.fulfillRequest', { requestId, ...respond(request.url) }, message.sessionId).catch(fail);
+      }
+      const item = pending.get(message.id);
+      if (!item) continue;
+      pending.delete(message.id);
+      if (message.error) item.reject(new Error(message.error.message));
+      else item.resolve(message.result);
+    }
+  });
+  t.after(async () => {
+    if (child.exitCode === null && !child.signalCode && child.pid) {
+      const exited = once(child, 'exit');
+      child.kill();
+      await exited;
+    }
+  });
+  const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  const tab = (method, params) => send(method, params, sessionId);
+  await tab('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+  await tab('Network.enable');
+  await tab('Network.setCacheDisabled', { cacheDisabled: true });
+  return tab;
+}
+
+export async function until(label, check) {
+  for (let i = 0; i < 160; i++) {
+    if (await check()) return;
+    await delay(50);
+  }
+  throw new Error('Timed out waiting for ' + label);
+}
+
+// Use real input events so this works with JavaScript disabled.
+export async function click(tab, selector) {
+  const { root } = await tab('DOM.getDocument');
+  const { nodeId } = await tab('DOM.querySelector', { nodeId: root.nodeId, selector });
+  if (!nodeId) throw new Error('Missing ' + selector);
+  await tab('DOM.scrollIntoViewIfNeeded', { nodeId });
+  const { model } = await tab('DOM.getBoxModel', { nodeId });
+  const [left, top, , , right, bottom] = model.border;
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await tab('Input.dispatchMouseEvent', {
+      type, x: (left + right) / 2, y: (top + bottom) / 2, button: 'left', clickCount: 1,
+    });
+  }
+}
