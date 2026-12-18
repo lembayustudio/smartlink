@@ -40,3 +40,31 @@ A future release must use an approved digest of the verified build, with
 separate staging and production approvals. Protect preview URLs before
 uploading SmartLink. Verify the project, DNS, TLS and recovery plan before
 cutover. No credentials or release commands are needed for these checks.
+
+## Artifact contract
+
+On Ubuntu, CI uses Node built-ins, GNU tar and unzip (zip for fixture tests).
+It records the source commit checked out by Actions, its Git tree, repository,
+run ID and producer attempt. The fresh verification job checks that identity
+against its own checkout and run. Retrying only the verifier retains the
+original producer attempt. A full rerun creates a new artifact.
+
+The GitHub ZIP contains exactly these three files:
+
+- `dist.tar` holds only the static dist directory. GNU ustar uses sorted paths,
+  epoch timestamps, numeric owner/group zero and normalized permissions.
+- `SHA256SUMS` lists every regular file under dist in byte order with LF endings.
+- `source.json` records the source identity and SHA-256 hashes of both files.
+
+The verifier hashes the downloaded ZIP before opening it. It checks the bundle
+against values passed separately by the producing job, verifies the extracted
+files and recreates the normalized tar to check its byte identity. It never
+runs code from the artifact. The job summary records the GitHub artifact ID
+and ZIP digest separately because the surrounding ZIP includes run metadata.
+These comparisons detect substitution and corruption. A compromised producer
+can change both files and hashes, so trusted workflow review remains essential.
+
+Use the deployment payload only after a successful verification job and separate
+approval. Never serve the ZIP, SHA256SUMS or source.json. GitHub retention is
+14 days for CI evidence. Before any release, preserve an approved recovery copy
+and its receipt separately. Expired or unverified bundles block promotion.
