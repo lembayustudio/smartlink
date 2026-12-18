@@ -21,5 +21,12 @@ jobs:
           package-manager-cache: false
       - name: Verify exact runtime
         run: test "$(node --version)" = "v$(cat .nvmrc)"
-      - name: Run scaffold tests
-        run: npm test
+      - name: Validate, run Chrome regressions and build
+        run: npm run verify
+      - name: Check Pages toolchain pins before installation
+        run: node tools/deployment/check-lock.mjs
+      - name: Install locked tooling without lifecycle scripts
+        run: npm ci --prefix tools/deployment --ignore-scripts --no-audit --no-fund
+      - name: Verify local Pages responses without deploying
+        timeout-minutes: 3
+        run: node tools/deployment/check-pages.mjs

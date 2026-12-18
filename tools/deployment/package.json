@@ -1,0 +1,7 @@
+{
+  "name": "smartlink-pages-tools",
+  "private": true,
+  "dependencies": {
+    "wrangler": "4.176.0"
+  }
+}
