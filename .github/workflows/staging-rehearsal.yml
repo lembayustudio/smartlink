@@ -1,0 +1,17 @@
+name: Staging approval rehearsal
+on: workflow_dispatch
+permissions: {}
+
+jobs:
+  rehearsal:
+    name: Check staging approval without publishing
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 2
+    steps:
+      # GitHub must reject other refs before this step even starts.
+      - name: Confirm the approved ref
+        shell: bash
+        run: |
+          test "$GITHUB_REF" = "refs/heads/main"
+          echo "Staging approval passed. No files uploaded."
