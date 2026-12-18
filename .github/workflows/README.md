@@ -1,9 +1,11 @@
 # Verification
 
-CI runs on pull requests to main and pushes to main. The existing Scaffold checks
-job verifies the Node.js version and runs the test suite, including production
-configuration, isolated builds and a Chrome layout smoke test. It does not deploy.
+On pull requests to main and pushes to main, Scaffold checks runs
+`npm run verify` with the exact Node version in .nvmrc. The test suite
+requires google-chrome on GitHub Actions. Set CHROME_BIN locally to include
+the browser regressions.
 
-For local Chrome checks set CHROME_BIN to the Chrome executable before running
-npm test. Without it the browser case is skipped locally. GitHub Actions uses
-the runner's google-chrome executable by default.
+CI then checks the separate Pages toolchain lock, installs it without lifecycle
+scripts and runs a local Pages smoke test against that build. No release job,
+environment secrets, persistent checkout credentials or upload steps are used.
+See [deployment checks](../../docs/deployment.md) for local reproduction.

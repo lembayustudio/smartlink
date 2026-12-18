@@ -1,4 +1,4 @@
-// TAS v0.2.0: one global Workers Static Assets rule. Keep the contract
+// TAS v0.2.0: one global Pages static assets rule. Keep the contract
 // independent of src/_headers so changes must pass review in both places.
 const policy = {
   'Content-Security-Policy': [

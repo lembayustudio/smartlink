@@ -244,12 +244,13 @@ test('canonical, same-tab and fallback links follow the effective route at every
   }
 });
 
-test('static hosting config keeps directory routing and the custom error page', async () => {
+test('Pages serves only the generated directory with no Worker entry point', async () => {
   const settings = JSON.parse(await readFile(new URL('../../wrangler.jsonc', import.meta.url), 'utf8'));
-  assert.equal(settings.assets.directory, './dist');
-  assert.equal(settings.assets.html_handling, 'auto-trailing-slash');
-  assert.equal(settings.assets.not_found_handling, '404-page');
-  assert.equal(settings.main, undefined);
+  assert.deepEqual(settings, {
+    name: 'lembayu-smartlink',
+    compatibility_date: '2026-12-08',
+    pages_build_output_dir: './dist',
+  });
 });
 
 test('real inventory builds with the configured canonical URLs and effective destinations', async t => {
