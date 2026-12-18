@@ -1,0 +1,111 @@
+name: Manual Pages release
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation to review
+        type: choice
+        options: [stage, promote, restore-preview, rollback-production]
+        required: true
+      ci_run:
+        description: Successful main push CI run ID
+        type: string
+        required: true
+      artifact_id:
+        description: Artifact ID from that run
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: pages-${{ (inputs.operation == 'stage' || inputs.operation == 'restore-preview') && 'staging' || 'production' }}
+  cancel-in-progress: false
+
+env:
+  OPERATION: ${{ inputs.operation }}
+  CI_RUN: ${{ inputs.ci_run }}
+  ARTIFACT_ID: ${{ inputs.artifact_id }}
+  ENABLE_STAGING: ${{ vars.PAGES_STAGING_ENABLED }}
+  ENABLE_PRODUCTION: ${{ vars.PAGES_PRODUCTION_ENABLED }}
+  STAGING_QA: ${{ vars.PAGES_STAGING_QA }}
+  RECOVERY: ${{ vars.PAGES_RECOVERY }}
+
+jobs:
+  plan:
+    if: github.repository == 'lembayustudio/smartlink' && github.ref == 'refs/heads/main' && github.actor == 'lembayustudio' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      receipt: ${{ steps.plan.outputs.receipt }}
+      target: ${{ steps.plan.outputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Check locks and input before download
+        run: node --input-type=module -e "import {request} from './tools/deployment/release.mjs'; request(process.env)"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.ci_run }}
+          artifact-ids: ${{ inputs.artifact_id }}
+          path: ${{ runner.temp }}/incoming
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Review exact artifact and destination
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/deployment/release.mjs plan "$RUNNER_TEMP/incoming"
+
+  apply:
+    name: Owner approval for ${{ inputs.operation }}
+    needs: plan
+    if: needs.plan.outputs.target == 'staging' || needs.plan.outputs.target == 'production'
+    environment: ${{ needs.plan.outputs.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      EXPECTED_PLAN: ${{ needs.plan.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install pinned Wrangler without lifecycle scripts
+        if: inputs.operation != 'rollback-production'
+        run: |
+          node tools/deployment/check-lock.mjs
+          npm ci --prefix tools/deployment --ignore-scripts --no-audit --no-fund
+          test "$(tools/deployment/node_modules/.bin/wrangler --version)" = "$(cat .wrangler-version)"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.ci_run }}
+          artifact-ids: ${{ inputs.artifact_id }}
+          path: ${{ runner.temp }}/incoming
+          merge-multiple: true
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Require matching owner review and repeat all integrity checks
+        id: approved
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/deployment/release.mjs approved "$RUNNER_TEMP/incoming"
+      - name: Apply the approved Pages operation
+        env:
+          APPROVED_PLAN: ${{ steps.approved.outputs.receipt }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node tools/deployment/pages.mjs "$RUNNER_TEMP/incoming"

@@ -54,7 +54,7 @@ function source(metadata, hashes) {
 
 // Check the independent digests before parsing the tar. Accept only canonical
 // regular files and directories, and never execute anything in the payload.
-export function verify(bundle, metadata, hashes) {
+export function verify(bundle, metadata, hashes, onVerified) {
   assert.deepEqual(readdirSync(bundle).sort(), members);
   for (const name of members) {
     const stat = lstatSync(join(bundle, name));
@@ -75,6 +75,7 @@ export function verify(bundle, metadata, hashes) {
     run('tar', ['--no-same-owner', '--no-same-permissions', '-xf', tar], temp);
     assert.equal(digest(manifest(temp)), hashes.manifest, 'File inventory mismatch');
     assert.equal(digest(archive(temp)), hashes.archive, 'Non-canonical archive');
+    if (onVerified) onVerified(join(temp, 'dist'));
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -93,7 +94,15 @@ export function pack(root, bundle, metadata, expected) {
   return hashes;
 }
 
+// The CI job supplies independent inner digests. Cross-run checks instead
+// anchor the whole ZIP to GitHub's immutable artifact ID and API digest.
 export function verifyDownload(directory, metadata, hashes, expectedZip) {
+  assert.match(hashes.archive, sha256);
+  assert.match(hashes.manifest, sha256);
+  inspectDownload(directory, metadata, expectedZip, undefined, hashes);
+}
+
+export function inspectDownload(directory, metadata, expectedZip, onVerified, expectedHashes) {
   assert.match(expectedZip, sha256);
   const entries = readdirSync(directory);
   assert.equal(entries.length, 1, 'Expected one downloaded artifact');
@@ -106,7 +115,13 @@ export function verifyDownload(directory, metadata, hashes, expectedZip) {
     for (const name of members) {
       writeFileSync(join(temp, name), run('unzip', ['-p', zip, name], temp));
     }
-    verify(temp, metadata, hashes);
+    const hashes = {
+      archive: digest(readFileSync(join(temp, 'dist.tar'))),
+      manifest: digest(readFileSync(join(temp, 'SHA256SUMS'))),
+    };
+    if (expectedHashes) assert.deepEqual(hashes, expectedHashes, 'Producer hashes differ');
+    verify(temp, metadata, hashes, onVerified);
+    return hashes;
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
